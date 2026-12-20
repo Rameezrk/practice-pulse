@@ -1,5 +1,8 @@
 'use client';
 
+import { useEffect } from 'react'; // add to your existing react import
+import { supabase } from '../lib/supabase';
+
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   LayoutDashboard,
