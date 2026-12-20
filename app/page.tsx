@@ -1,5 +1,12 @@
+// @ts-ignore
+import AuthGate from '../components/AuthGate';
+// @ts-ignore
 import PracticePulse from '../components/PracticePulse';
 
 export default function Home() {
-  return <PracticePulse />;
+  return (
+    <AuthGate>
+      <PracticePulse />
+    </AuthGate>
+  );
 }
