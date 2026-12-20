@@ -1013,5 +1013,12 @@ export default function App() {
         />
       )}
 
-      {toast && (
-        <div className="fixed bottom-5 right-5 z
+   {toast && (
+        <div className="fixed bottom-5 right-5 z-[70] flex items-center gap-3 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-xl border border-slate-700">
+          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+          <span>{toast.message}</span>
+        </div>
+      )}
+    </div>
+  );
+}
