@@ -978,12 +978,36 @@ export default function App() {
       {showNewClientModal && (
         <NewClientModal
           onClose={() => setShowNewClientModal(false)}
-          onCreate={(clientData, chData) => {
-            const newClientId = `c-${Date.now()}`;
-            const newClient = { id: newClientId, isActive: true, lastContactedAt: null, lastContactedById: currentUserId, chLastSyncedAt: chData ? TODAY : null, ...clientData };
-            setClients((prev) => [newClient, ...prev]);
-            if (chData) setTimeout(() => handleSyncCompaniesHouse(newClientId, chData.company_number), 50);
-            else showToast(`Added client ${newClient.name}`);
+          onCreate={async (clientData, chData) => {
+            const payload = {
+              name: clientData.name,
+              entity_type: clientData.entityType,
+              company_number: clientData.companyNumber !== '—' ? clientData.companyNumber : null,
+              year_end: clientData.yearEnd,
+              contact_name: clientData.contactName,
+              contact_email: clientData.contactEmail || null,
+              address: clientData.address || null,
+              aml_status: clientData.aml_status || 'pending',
+              is_active: true,
+            };
+
+            const { data, error } = await supabase
+              .from('clients')
+              .insert([payload])
+              .select()
+              .single();
+
+            if (error) {
+              showToast(`Save failed: ${error.message}`);
+              return;
+            }
+
+            setClients((prev) => [data, ...prev]);
+            if (chData) {
+              setTimeout(() => handleSyncCompaniesHouse(data.id, chData.company_number), 50);
+            } else {
+              showToast(`Saved ${data.name} to database`);
+            }
             setShowNewClientModal(false);
           }}
         />
