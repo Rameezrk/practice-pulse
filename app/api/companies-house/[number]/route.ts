@@ -1,0 +1,84 @@
+import { NextRequest, NextResponse } from 'next/server';
+
+function normalizeCompanyNumber(raw: string): string {
+  const cleaned = raw.trim().toUpperCase().replace(/\s+/g, '');
+  // Preserve 2-letter prefixes (e.g., SC, NI, OC) and pad digits to 8 chars total
+  const prefixMatch = cleaned.match(/^([A-Z]{2})(\d+)$/);
+  if (prefixMatch) {
+    return `${prefixMatch[1]}${prefixMatch[2].padStart(6, '0')}`;
+  }
+  return /^\d+$/.test(cleaned) ? cleaned.padStart(8, '0') : cleaned;
+}
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ number: string }> }
+) {
+  const { number } = await context.params;
+  const apiKey = process.env.COMPANIES_HOUSE_API_KEY;
+
+  if (!apiKey) {
+    return NextResponse.json(
+      { error: 'COMPANIES_HOUSE_API_KEY is not configured' },
+      { status: 500 }
+    );
+  }
+
+  const companyNumber = normalizeCompanyNumber(number);
+  const authHeader = `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
+
+  const res = await fetch(
+    `https://api.company-information.service.gov.uk/company/${encodeURIComponent(companyNumber)}`,
+    {
+      headers: { Authorization: authHeader, Accept: 'application/json' },
+      cache: 'no-store',
+    }
+  );
+
+  if (res.status === 404) {
+    return NextResponse.json(
+      { error: `Company ${companyNumber} not found` },
+      { status: 404 }
+    );
+  }
+
+  if (!res.ok) {
+    return NextResponse.json(
+      { error: 'Companies House API request failed' },
+      { status: res.status }
+    );
+  }
+
+  const data = await res.json();
+  const addr = data.registered_office_address || {};
+  const formattedAddress = [
+    addr.address_line_1,
+    addr.address_line_2,
+    addr.locality,
+    addr.region,
+    addr.postal_code,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  return NextResponse.json({
+    company_number: data.company_number,
+    company_name: data.company_name,
+    company_status: data.company_status,
+    incorporation_date: data.date_of_creation || null,
+    registered_address: formattedAddress,
+    year_end_day: data.accounts?.accounting_reference_date?.day
+      ? Number(data.accounts.accounting_reference_date.day)
+      : null,
+    year_end_month: data.accounts?.accounting_reference_date?.month
+      ? Number(data.accounts.accounting_reference_date.month)
+      : null,
+    accounts_next_period_end: data.accounts?.next_accounts?.period_end_on || null,
+    accounts_next_due: data.accounts?.next_accounts?.due_on || null,
+    accounts_overdue: Boolean(data.accounts?.next_accounts?.overdue),
+    cs01_last_made_up_to: data.confirmation_statement?.last_made_up_to || null,
+    cs01_next_made_up_to: data.confirmation_statement?.next_made_up_to || null,
+    cs01_next_due: data.confirmation_statement?.next_due || null,
+    cs01_overdue: Boolean(data.confirmation_statement?.overdue),
+  });
+}
