@@ -1138,7 +1138,7 @@ export default function App() {
                 </div>
               )}
             </div>
-          )}
+          
               {activeNav === 'settings' && 'Settings & Templates'}
             </h1>
           </div>
