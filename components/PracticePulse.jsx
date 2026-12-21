@@ -1348,6 +1348,70 @@ export default function App() {
                   </button>
                 </div>
               </div>
+
+              {clients.length === 0 ? (
+                <EmptyState title="No clients found" description="Add your first UK client or import a CSV." />
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {clients
+                    .filter((c) => showArchivedClients || c.isActive !== false)
+                    .filter(
+                      (c) =>
+                        !clientSearch ||
+                        c.name?.toLowerCase().includes(clientSearch.toLowerCase()) ||
+                        c.companyNumber?.toLowerCase().includes(clientSearch.toLowerCase())
+                    )
+                    .map((c) => (
+                      <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs">
+                        <div>
+                          <div className="font-semibold text-slate-900 flex items-center gap-2">
+                            {c.name}
+                            {c.isActive === false && (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                                Archived
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-slate-500">
+                            {c.companyNumber} • {c.contactName} • {c.contactEmail} • YE {c.yearEnd}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {c.companyNumber && c.companyNumber !== '—' && (
+                            <button
+                              onClick={() => handleSyncCompaniesHouse(c.id, c.companyNumber)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-50"
+                            >
+                              <RefreshCw className="h-3 w-3" /> Sync CH
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setEditingClient(c)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-50"
+                          >
+                            <Edit3 className="h-3 w-3" /> Edit
+                          </button>
+                          <button
+                            onClick={() => handleToggleArchiveClient(c)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-50"
+                          >
+                            <Archive className="h-3 w-3" /> {c.isActive === false ? 'Restore' : 'Archive'}
+                          </button>
+                          <button
+                            onClick={() => requestDeleteClient(c)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 font-semibold text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </button>
+                          <AmlBadge statusId={c.aml_status || 'pending'} />
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {activeNav === 'settings' && (
             <div className="max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4 text-xs">
               <h2 className="text-sm font-bold text-slate-900">Firm Settings</h2>
@@ -1379,7 +1443,8 @@ export default function App() {
             </div>
           )}
         </main>
-</div>
+      </div>
+      
       {showNewClientModal && (
         <NewClientModal
           onClose={() => setShowNewClientModal(false)}
