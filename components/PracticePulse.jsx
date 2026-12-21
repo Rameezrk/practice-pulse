@@ -417,6 +417,8 @@ export default function App() {
 
   const [showNewJobModal, setShowNewJobModal] = useState(false);
   const [showNewClientModal, setShowNewClientModal] = useState(false);
+  const [editingClient, setEditingClient] = useState(null);
+  const [showImportClientsModal, setShowImportClientsModal] = useState(false);
   const [invoiceModalState, setInvoiceModalState] = useState(null);
   const [previewInvoice, setPreviewInvoice] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -851,40 +853,152 @@ export default function App() {
     showToast(`Copied ${label}`);
   };
 
-  const handleImportClients = (newRows) => {
-    const added = newRows.map((r, idx) => ({
-      id: `c-imp-${Date.now()}-${idx}`,
-      name: r.company_name,
-      entityType: r.entity_type || 'Limited Company',
-      companyNumber: r.company_number ? normalizeCompanyNumber(r.company_number) : '—',
-      incorporationDate: '',
-      utr: r.utr || '—',
-      vatNumber: r.vat_number || '—',
-      payeRef: r.paye_ref || '—',
-      yearEnd: r.year_end || '31 Mar',
-      vatStagger: r.vat_stagger || 'None',
-      mtdEnabled: String(r.mtd_enabled).toLowerCase() === 'true',
-      payrollFrequency: r.payroll_frequency || 'None',
-      contactName: r.contact_name || '—',
-      contactEmail: r.contact_email || '—',
-      contactPhone: r.contact_phone || '—',
-      address: r.address || '',
-      accountManagerId: currentUserId,
-      isActive: true,
-      notes: r.notes || '',
-      aml_status: !r.aml_check_done_at ? 'pending' : r.aml_next_review_date && daysFromToday(r.aml_next_review_date) < 0 ? 'expired' : r.aml_next_review_date && daysFromToday(r.aml_next_review_date) <= 30 ? 'due_soon' : 'verified',
-      aml_risk_level: r.aml_risk_level || 'low',
-      aml_check_done_at: r.aml_check_done_at || '',
-      aml_next_review_date: r.aml_next_review_date || '',
-      bio_id_stored: String(r.bio_id_stored).toLowerCase() === 'true',
-      bio_id_provider_or_ref: r.bio_id_provider_or_ref || '',
-      aml_notes: 'Imported via CSV Wizard.',
-      lastContactedAt: null,
-      lastContactedById: currentUserId,
-      chLastSyncedAt: null,
+ const handleUpdateClient = async (clientId, form) => {
+    const entityMap = {
+      'Limited Company': 'ltd',
+      'Sole Trader': 'sole_trader',
+      Partnership: 'partnership',
+    };
+
+    const payload = {
+      company_name: form.name,
+      entity_type: entityMap[form.entityType] || 'ltd',
+      company_number: form.companyNumber && form.companyNumber !== '—' ? normalizeCompanyNumber(form.companyNumber) : null,
+      registered_address: form.address || null,
+      primary_contact_name: form.contactName || null,
+      primary_contact_email: form.contactEmail || null,
+      aml_status: form.aml_status || 'pending',
+    };
+
+    const { data, error } = await supabase
+      .from('clients')
+      .update(payload)
+      .eq('id', clientId)
+      .select()
+      .single();
+
+    if (error) {
+      showToast(`Update failed: ${error.message}`);
+      return;
+    }
+
+    setClients((prev) =>
+      prev.map((c) =>
+        c.id === clientId
+          ? {
+              ...c,
+              ...data,
+              name: data.company_name,
+              entityType:
+                data.entity_type === 'ltd'
+                  ? 'Limited Company'
+                  : data.entity_type === 'sole_trader'
+                  ? 'Sole Trader'
+                  : 'Partnership',
+              companyNumber: data.company_number || '—',
+              address: data.registered_address || '',
+              contactName: data.primary_contact_name || '—',
+              contactEmail: data.primary_contact_email || '—',
+              yearEnd: form.yearEnd || c.yearEnd,
+              isActive: data.is_active !== false,
+            }
+          : c
+      )
+    );
+    setEditingClient(null);
+    showToast(`Updated ${form.name}`);
+  };
+
+  const handleToggleArchiveClient = async (client) => {
+    const nextActive = client.isActive === false;
+    const { error } = await supabase
+      .from('clients')
+      .update({ is_active: nextActive })
+      .eq('id', client.id);
+
+    if (error) {
+      showToast(`Archive failed: ${error.message}`);
+      return;
+    }
+
+    setClients((prev) =>
+      prev.map((c) => (c.id === client.id ? { ...c, is_active: nextActive, isActive: nextActive } : c))
+    );
+    showToast(nextActive ? `Restored ${client.name}` : `Archived ${client.name}`);
+  };
+
+  const requestDeleteClient = (client) => {
+    setConfirmDelete({
+      title: `Delete ${client.name}?`,
+      message: 'This will permanently delete the client and any linked jobs/invoices in Supabase.',
+      onConfirm: async () => {
+        const { error } = await supabase.from('clients').delete().eq('id', client.id);
+        if (error) {
+          showToast(`Delete failed: ${error.message}`);
+          setConfirmDelete(null);
+          return;
+        }
+        setClients((prev) => prev.filter((c) => c.id !== client.id));
+        setJobs((prev) => prev.filter((j) => j.clientId !== client.id));
+        setConfirmDelete(null);
+        showToast(`Deleted ${client.name}`);
+      },
+    });
+  };
+
+  const handleImportClients = async (newRows) => {
+    const entityMap = {
+      'limited company': 'ltd',
+      ltd: 'ltd',
+      'sole trader': 'sole_trader',
+      sole_trader: 'sole_trader',
+      partnership: 'partnership',
+    };
+
+    const payloads = newRows
+      .filter((r) => r.company_name?.trim())
+      .map((r) => ({
+        company_name: r.company_name.trim(),
+        entity_type: entityMap[String(r.entity_type || 'ltd').toLowerCase()] || 'ltd',
+        company_number: r.company_number ? normalizeCompanyNumber(r.company_number) : null,
+        registered_address: r.address || null,
+        primary_contact_name: r.contact_name || null,
+        primary_contact_email: r.contact_email || null,
+        aml_status: r.aml_check_done_at ? 'verified' : 'pending',
+        is_active: true,
+      }));
+
+    if (!payloads.length) {
+      showToast('No valid rows found in CSV');
+      return;
+    }
+
+    const { data, error } = await supabase.from('clients').insert(payloads).select();
+    if (error) {
+      showToast(`Import failed: ${error.message}`);
+      return;
+    }
+
+    const mapped = data.map((d) => ({
+      ...d,
+      name: d.company_name,
+      entityType:
+        d.entity_type === 'ltd'
+          ? 'Limited Company'
+          : d.entity_type === 'sole_trader'
+          ? 'Sole Trader'
+          : 'Partnership',
+      companyNumber: d.company_number || '—',
+      address: d.registered_address || '',
+      contactName: d.primary_contact_name || '—',
+      contactEmail: d.primary_contact_email || '—',
+      yearEnd: '—',
+      isActive: d.is_active !== false,
     }));
-    setClients((prev) => [...added, ...prev]);
-    showToast(`Imported ${added.length} client${added.length === 1 ? '' : 's'}`);
+
+    setClients((prev) => [...mapped, ...prev]);
+    setShowImportClientsModal(false);
+    showToast(`Imported ${mapped.length} client${mapped.length === 1 ? '' : 's'} to Supabase`);
   };
 
   const handleExportClientsCsv = () => {
@@ -962,8 +1076,109 @@ export default function App() {
               {activeNav === 'dashboard' && 'Command Center'}
               {activeNav === 'matrix' && 'Master Deadline Matrix'}
               {activeNav === 'jobs' && 'Job Board'}
-              {activeNav === 'clients' && (selectedClient ? selectedClient.name : 'Clients Directory')}
-              {activeNav === 'billing' && 'Billing & Fees'}
+{activeNav === 'clients' && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={clientSearch}
+                    onChange={(e) => setClientSearch(e.target.value)}
+                    placeholder="Search clients..."
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs w-64"
+                  />
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showArchivedClients}
+                      onChange={(e) => setShowArchivedClients(e.target.checked)}
+                    />
+                    Show archived
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => setShowImportClientsModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Upload className="h-3.5 w-3.5" /> Import CSV
+                  </button>
+                  <button
+                    onClick={handleExportClientsCsv}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Export CSV
+                  </button>
+                  <button
+                    onClick={() => setShowNewClientModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> New Client
+                  </button>
+                </div>
+              </div>
+
+              {clients.length === 0 ? (
+                <EmptyState title="No clients found" description="Add your first UK client or import a CSV." />
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {clients
+                    .filter((c) => showArchivedClients || c.isActive !== false)
+                    .filter(
+                      (c) =>
+                        !clientSearch ||
+                        c.name?.toLowerCase().includes(clientSearch.toLowerCase()) ||
+                        c.companyNumber?.toLowerCase().includes(clientSearch.toLowerCase())
+                    )
+                    .map((c) => (
+                      <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs">
+                        <div>
+                          <div className="font-semibold text-slate-900 flex items-center gap-2">
+                            {c.name}
+                            {c.isActive === false && (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                                Archived
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-slate-500">
+                            {c.companyNumber} • {c.contactName} • {c.contactEmail} • YE {c.yearEnd}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {c.companyNumber && c.companyNumber !== '—' && (
+                            <button
+                              onClick={() => handleSyncCompaniesHouse(c.id, c.companyNumber)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-50"
+                            >
+                              <RefreshCw className="h-3 w-3" /> Sync CH
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setEditingClient(c)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-50"
+                          >
+                            <Edit3 className="h-3 w-3" /> Edit
+                          </button>
+                          <button
+                            onClick={() => handleToggleArchiveClient(c)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-50"
+                          >
+                            <Archive className="h-3 w-3" /> {c.isActive === false ? 'Restore' : 'Archive'}
+                          </button>
+                          <button
+                            onClick={() => requestDeleteClient(c)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 font-semibold text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </button>
+                          <AmlBadge statusId={c.aml_status || 'pending'} />
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
               {activeNav === 'settings' && 'Settings & Templates'}
             </h1>
           </div>
@@ -1271,6 +1486,38 @@ export default function App() {
           <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
           <span>{toast.message}</span>
         </div>
+      {editingClient && (
+        <EditClientModal
+          client={editingClient}
+          onClose={() => setEditingClient(null)}
+          onSave={handleUpdateClient}
+        />
+      )}
+
+      {showImportClientsModal && (
+        <ImportClientsModal
+          onClose={() => setShowImportClientsModal(false)}
+          onImport={handleImportClients}
+        />
+      )}
+
+      {confirmDelete && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-slate-900/40" onClick={() => setConfirmDelete(null)} />
+          <div className="relative z-10 w-full max-w-sm rounded-xl border border-slate-200 bg-white p-5 shadow-xl space-y-3 text-xs">
+            <h3 className="text-sm font-bold text-slate-900">{confirmDelete.title}</h3>
+            <p className="text-slate-600">{confirmDelete.message}</p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button onClick={() => setConfirmDelete(null)} className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-600">
+                Cancel
+              </button>
+              <button onClick={confirmDelete.onConfirm} className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700">
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       )}
     </div>
   );
@@ -1316,6 +1563,181 @@ function NewClientModal({ onClose, onCreate }) {
     }
   };
 
+function EditClientModal({ client, onClose, onSave }) {
+  const [form, setForm] = useState({
+    name: client.name || '',
+    entityType: client.entityType || 'Limited Company',
+    companyNumber: client.companyNumber && client.companyNumber !== '—' ? client.companyNumber : '',
+    yearEnd: client.yearEnd && client.yearEnd !== '—' ? client.yearEnd : '31 Mar',
+    contactName: client.contactName && client.contactName !== '—' ? client.contactName : '',
+    contactEmail: client.contactEmail && client.contactEmail !== '—' ? client.contactEmail : '',
+    address: client.address || '',
+    aml_status: client.aml_status || 'pending',
+  });
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-slate-900/40" onClick={onClose} />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(client.id, form);
+        }}
+        className="relative z-10 w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 text-xs"
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-bold text-slate-900">Edit Client</h3>
+          <button type="button" onClick={onClose}>
+            <X className="h-5 w-5 text-slate-400" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className="mb-1 block font-semibold text-slate-600">Client Name</label>
+            <input
+              value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+              required
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Entity Type</label>
+            <select
+              value={form.entityType}
+              onChange={(e) => setForm((f) => ({ ...f, entityType: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            >
+              <option value="Limited Company">Limited Company</option>
+              <option value="Sole Trader">Sole Trader</option>
+              <option value="Partnership">Partnership</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Company Number</label>
+            <input
+              value={form.companyNumber}
+              onChange={(e) => setForm((f) => ({ ...f, companyNumber: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">AML Status</label>
+            <select
+              value={form.aml_status}
+              onChange={(e) => setForm((f) => ({ ...f, aml_status: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            >
+              {AML_STATUSES.map((s) => (
+                <option key={s.id} value={s.id}>{s.label}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Year-End</label>
+            <input
+              value={form.yearEnd}
+              onChange={(e) => setForm((f) => ({ ...f, yearEnd: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block font-semibold text-slate-600">Address</label>
+            <input
+              value={form.address}
+              onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Contact Name</label>
+            <input
+              value={form.contactName}
+              onChange={(e) => setForm((f) => ({ ...f, contactName: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Contact Email</label>
+            <input
+              type="email"
+              value={form.contactEmail}
+              onChange={(e) => setForm((f) => ({ ...f, contactEmail: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-600">
+            Cancel
+          </button>
+          <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700">
+            Save Changes
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function ImportClientsModal({ onClose, onImport }) {
+  const [csvText, setCsvText] = useState(SAMPLE_CSV);
+  const parsed = useMemo(() => parseCsvText(csvText), [csvText]);
+
+  const handleFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setCsvText(String(reader.result || ''));
+    reader.readAsText(file);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-slate-900/40" onClick={onClose} />
+      <div className="relative z-10 w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 text-xs">
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-bold text-slate-900">Import Clients (CSV)</h3>
+          <button type="button" onClick={onClose}>
+            <X className="h-5 w-5 text-slate-400" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
+            <Upload className="h-3.5 w-3.5" /> Choose CSV File
+            <input type="file" accept=".csv,text/csv" onChange={handleFile} className="hidden" />
+          </label>
+          <span className="text-slate-500">Detected {parsed.length} row{parsed.length === 1 ? '' : 's'}</span>
+        </div>
+
+        <textarea
+          rows={8}
+          value={csvText}
+          onChange={(e) => setCsvText(e.target.value)}
+          className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[11px]"
+        />
+
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-600">
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={parsed.length === 0}
+            onClick={() => onImport(parsed)}
+            className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            Import {parsed.length} Client{parsed.length === 1 ? '' : 's'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+  
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="fixed inset-0 bg-slate-900/40" onClick={onClose} />
