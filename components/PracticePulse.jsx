@@ -979,14 +979,19 @@ export default function App() {
         <NewClientModal
           onClose={() => setShowNewClientModal(false)}
           onCreate={async (clientData, chData) => {
+            const entityMap = {
+              'Limited Company': 'ltd',
+              'Sole Trader': 'sole_trader',
+              'Partnership': 'partnership',
+            };
+
             const payload = {
-              name: clientData.name,
-              entity_type: clientData.entityType,
+              company_name: clientData.name,
+              entity_type: entityMap[clientData.entityType] || 'ltd',
               company_number: clientData.companyNumber !== '—' ? clientData.companyNumber : null,
-              year_end: clientData.yearEnd,
-              contact_name: clientData.contactName,
-              contact_email: clientData.contactEmail || null,
-              address: clientData.address || null,
+              registered_address: clientData.address || null,
+              primary_contact_name: clientData.contactName || null,
+              primary_contact_email: clientData.contactEmail || null,
               aml_status: clientData.aml_status || 'pending',
               is_active: true,
             };
@@ -1002,11 +1007,22 @@ export default function App() {
               return;
             }
 
-            setClients((prev) => [data, ...prev]);
+            const mapped = {
+              ...data,
+              name: data.company_name,
+              entityType: data.entity_type,
+              companyNumber: data.company_number || '—',
+              address: data.registered_address || '',
+              contactName: data.primary_contact_name || '—',
+              contactEmail: data.primary_contact_email || '—',
+              isActive: data.is_active,
+            };
+
+            setClients((prev) => [mapped, ...prev]);
             if (chData) {
-              setTimeout(() => handleSyncCompaniesHouse(data.id, chData.company_number), 50);
+              setTimeout(() => handleSyncCompaniesHouse(mapped.id, chData.company_number), 50);
             } else {
-              showToast(`Saved ${data.name} to database`);
+              showToast(`Saved ${mapped.name} to database`);
             }
             setShowNewClientModal(false);
           }}
