@@ -1379,7 +1379,7 @@ export default function App() {
             </div>
           )}
         </main>
-
+</div>
       {showNewClientModal && (
         <NewClientModal
           onClose={() => setShowNewClientModal(false)}
