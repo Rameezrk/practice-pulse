@@ -1020,5 +1020,168 @@ export default function App() {
         </div>
       )}
     </div>
+
+function NewClientModal({ onClose, onCreate }) {
+  const [form, setForm] = useState({
+    name: '',
+    entityType: 'Limited Company',
+    companyNumber: '',
+    yearEnd: '31 Mar',
+    contactName: '',
+    contactEmail: '',
+    address: '',
+    aml_status: 'pending',
+  });
+  const [chResult, setChResult] = useState(null);
+  const [chLoading, setChLoading] = useState(false);
+
+  const handleFetchCh = async () => {
+    const normalized = normalizeCompanyNumber(form.companyNumber);
+    if (!normalized) return;
+    setChLoading(true);
+    try {
+      const res = await fetch(`/api/companies-house/${normalized}`);
+      const ch = await res.json();
+      if (res.ok && !ch.error) {
+        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const yearEndStr =
+          ch.year_end_day && ch.year_end_month
+            ? `${String(ch.year_end_day).padStart(2, '0')} ${monthNames[(ch.year_end_month - 1) % 12]}`
+            : form.yearEnd;
+        setChResult(ch);
+        setForm((f) => ({
+          ...f,
+          name: ch.company_name || f.name,
+          companyNumber: ch.company_number || normalized,
+          address: ch.registered_address || f.address,
+          yearEnd: yearEndStr,
+        }));
+      }
+    } finally {
+      setChLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-slate-900/40" onClick={onClose} />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onCreate(
+            {
+              ...form,
+              companyNumber: form.companyNumber ? normalizeCompanyNumber(form.companyNumber) : '—',
+            },
+            chResult
+          );
+        }}
+        className="relative z-10 w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 text-xs"
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-bold text-slate-900">Add New Client</h3>
+          <button type="button" onClick={onClose}>
+            <X className="h-5 w-5 text-slate-400" />
+          </button>
+        </div>
+
+        <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3 space-y-2">
+          <div className="font-semibold text-blue-900 flex items-center gap-1.5">
+            <Building2 className="h-3.5 w-3.5" /> Live Companies House Lookup
+          </div>
+          <div className="flex gap-2">
+            <input
+              placeholder="e.g. 00445790 or SC684210"
+              value={form.companyNumber}
+              onChange={(e) => setForm((f) => ({ ...f, companyNumber: e.target.value }))}
+              className="flex-1 rounded-lg border border-blue-200 bg-white px-3 py-1.5"
+            />
+            <button
+              type="button"
+              onClick={handleFetchCh}
+              disabled={chLoading}
+              className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              {chLoading ? 'Fetching...' : 'Fetch'}
+            </button>
+          </div>
+          {chResult && (
+            <div className="text-[11px] text-blue-800">
+              Matched <strong>{chResult.company_name}</strong> ({chResult.company_number})
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className="mb-1 block font-semibold text-slate-600">Client Name</label>
+            <input
+              value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+              required
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Entity Type</label>
+            <select
+              value={form.entityType}
+              onChange={(e) => setForm((f) => ({ ...f, entityType: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            >
+              <option value="Limited Company">Limited Company</option>
+              <option value="Sole Trader">Sole Trader</option>
+              <option value="Partnership">Partnership</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Year-End</label>
+            <input
+              value={form.yearEnd}
+              onChange={(e) => setForm((f) => ({ ...f, yearEnd: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block font-semibold text-slate-600">Address</label>
+            <input
+              value={form.address}
+              onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Contact Name</label>
+            <input
+              value={form.contactName}
+              onChange={(e) => setForm((f) => ({ ...f, contactName: e.target.value }))}
+              required
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Contact Email</label>
+            <input
+              type="email"
+              value={form.contactEmail}
+              onChange={(e) => setForm((f) => ({ ...f, contactEmail: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-600">
+            Cancel
+          </button>
+          <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700">
+            Save Client
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
   );
 }
