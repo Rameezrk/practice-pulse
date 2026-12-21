@@ -1020,7 +1020,8 @@ export default function App() {
         </div>
       )}
     </div>
-
+  );
+}
 function NewClientModal({ onClose, onCreate }) {
   const [form, setForm] = useState({
     name: '',
