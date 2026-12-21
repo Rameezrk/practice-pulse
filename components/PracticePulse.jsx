@@ -1183,6 +1183,3 @@ function NewClientModal({ onClose, onCreate }) {
     </div>
   );
 }
-
-  );
-}
