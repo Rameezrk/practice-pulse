@@ -1486,6 +1486,7 @@ export default function App() {
           <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
           <span>{toast.message}</span>
         </div>
+      )}
       {editingClient && (
         <EditClientModal
           client={editingClient}
