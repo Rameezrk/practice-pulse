@@ -1076,46 +1076,6 @@ export default function App() {
               {activeNav === 'dashboard' && 'Command Center'}
               {activeNav === 'matrix' && 'Master Deadline Matrix'}
               {activeNav === 'jobs' && 'Job Board'}
-{activeNav === 'clients' && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    value={clientSearch}
-                    onChange={(e) => setClientSearch(e.target.value)}
-                    placeholder="Search clients..."
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs w-64"
-                  />
-                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showArchivedClients}
-                      onChange={(e) => setShowArchivedClients(e.target.checked)}
-                    />
-                    Show archived
-                  </label>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => setShowImportClientsModal(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <Upload className="h-3.5 w-3.5" /> Import CSV
-                  </button>
-                  <button
-                    onClick={handleExportClientsCsv}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <Download className="h-3.5 w-3.5" /> Export CSV
-                  </button>
-                  <button
-                    onClick={() => setShowNewClientModal(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> New Client
-                  </button>
-                </div>
-              </div>
 
               {clients.length === 0 ? (
                 <EmptyState title="No clients found" description="Add your first UK client or import a CSV." />
@@ -1320,51 +1280,8 @@ export default function App() {
             </div>
           )}
 
-          {activeNav === 'clients' && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <input
-                  value={clientSearch}
-                  onChange={(e) => setClientSearch(e.target.value)}
-                  placeholder="Search clients..."
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs w-64"
-                />
-                <div className="flex items-center gap-2">
-                  <button onClick={handleExportClientsCsv} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                    <Download className="h-3.5 w-3.5" /> Export CSV
-                  </button>
-                  <button onClick={() => setShowNewClientModal(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">
-                    <Plus className="h-3.5 w-3.5" /> New Client
-                  </button>
-                </div>
-              </div>
-              {clients.length === 0 ? (
-                <EmptyState title="No clients found" description="Add your first UK client using the button above." />
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {clients
-                    .filter((c) => !clientSearch || c.name?.toLowerCase().includes(clientSearch.toLowerCase()) || c.companyNumber?.toLowerCase().includes(clientSearch.toLowerCase()))
-                    .map((c) => (
-                      <div key={c.id} className="flex items-center justify-between py-3 text-xs">
-                        <div>
-                          <div className="font-semibold text-slate-900">{c.name}</div>
-                          <div className="text-slate-500">{c.companyNumber} • {c.contactName} • {c.contactEmail} • YE {c.yearEnd}</div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {c.companyNumber && c.companyNumber !== '—' && (
-                            <button onClick={() => handleSyncCompaniesHouse(c.id, c.companyNumber)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-50">
-                              <RefreshCw className="h-3 w-3" /> Sync CH
-                            </button>
-                          )}
-                          <AmlBadge statusId={c.aml_status || 'pending'} />
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              )}
-            </div>
-          )}
-
+ 
+          
           {activeNav === 'billing' && (
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between mb-4">
@@ -1393,7 +1310,46 @@ export default function App() {
               )}
             </div>
           )}
-
+{activeNav === 'clients' && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={clientSearch}
+                    onChange={(e) => setClientSearch(e.target.value)}
+                    placeholder="Search clients..."
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs w-64"
+                  />
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showArchivedClients}
+                      onChange={(e) => setShowArchivedClients(e.target.checked)}
+                    />
+                    Show archived
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => setShowImportClientsModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Upload className="h-3.5 w-3.5" /> Import CSV
+                  </button>
+                  <button
+                    onClick={handleExportClientsCsv}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Export CSV
+                  </button>
+                  <button
+                    onClick={() => setShowNewClientModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> New Client
+                  </button>
+                </div>
+              </div>
           {activeNav === 'settings' && (
             <div className="max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4 text-xs">
               <h2 className="text-sm font-bold text-slate-900">Firm Settings</h2>
