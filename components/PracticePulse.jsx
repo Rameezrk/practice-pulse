@@ -550,77 +550,91 @@ const makeChecklist = (templateId, templates = DEFAULT_TEMPLATES) => {
   return tmpl.checklist.map((title, idx) => ({ id: `${templateId}-t-${idx}`, title, done: false }));
 };
 
-const mapClientFromDb = (d, extras = {}) => {
-  const ex = extras[d.id] || {};
-  return {
-    ...d,
-    name: d.company_name || d.name || 'Unnamed Client',
-    entityType: formatEntityLabel(d.entity_type),
-    companyNumber: d.company_number || '—',
-    utr: ex.utr || d.utr || '—',
-    vatNumber: ex.vatNumber || d.vat_number || '—',
-    payeRef: ex.payeRef || d.paye_ref || '—',
-    vatStagger: ex.vatStagger || d.vat_stagger || 'None',
-    mtdEnabled: ex.mtdEnabled !== undefined ? ex.mtdEnabled : Boolean(d.mtd_enabled),
-    payrollFrequency: ex.payrollFrequency || d.payroll_frequency || 'None',
-    address: d.registered_address || '',
-    contactName: d.primary_contact_name || '—',
-    contactEmail: d.primary_contact_email || '—',
-    contactPhone: ex.contactPhone || d.primary_contact_phone || '—',
-    accountManagerId: ex.accountManagerId || d.account_manager_id || 'u1',
-    aml_status: d.aml_status || 'pending',
-    aml_risk_level: ex.aml_risk_level || d.aml_risk_level || 'low',
-    aml_check_done_at: ex.aml_check_done_at || d.aml_check_done_at || '',
-    aml_next_review_date: ex.aml_next_review_date || d.aml_next_review_date || '',
-    bio_id_stored: ex.bio_id_stored !== undefined ? ex.bio_id_stored : Boolean(d.bio_id_stored),
-    bio_id_provider_or_ref: ex.bio_id_provider_or_ref || d.bio_id_provider_or_ref || '',
-    aml_notes: ex.aml_notes || d.aml_notes || '',
-    notes: ex.notes !== undefined ? ex.notes : (d.notes || ''),
-    // Engagement Letter
-    el_status: ex.el_status || d.el_status || 'not_sent',
-    el_date_sent: ex.el_date_sent || d.el_date_sent || '',
-    el_date_signed: ex.el_date_signed || d.el_date_signed || '',
-    el_next_review_date: ex.el_next_review_date || d.el_next_review_date || '',
-    el_ref: ex.el_ref || d.el_ref || '',
-    el_doc_url: ex.el_doc_url || d.el_doc_url || '',
-    el_scope: Array.isArray(ex.el_scope) ? ex.el_scope : [],
-    // Directors (from CH) & Additional Key Contacts
-    officers: Array.isArray(ex.officers) ? ex.officers : (Array.isArray(d.officers) ? d.officers : []),
-    key_contacts: Array.isArray(ex.key_contacts) ? ex.key_contacts : (Array.isArray(d.key_contacts) ? d.key_contacts : []),
-    lastContactedAt: ex.lastContactedAt || d.last_contacted_at || null,
-    lastContactedById: ex.lastContactedById || d.last_contacted_by_id || 'u1',
-    chLastSyncedAt: ex.chLastSyncedAt || d.ch_last_synced_at || null,
-    yearEnd:
-      d.year_end_day && d.year_end_month
-        ? `${String(d.year_end_day).padStart(2, '0')} ${MONTH_NAMES[(d.year_end_month - 1) % 12]}`
-        : ex.yearEnd || d.year_end || '—',
-    isActive: d.is_active !== false,
-  };
-};
+const mapClientFromDb = (d) => ({
+  ...d,
+  name: d.company_name || d.name || 'Unnamed Client',
+  entityType: formatEntityLabel(d.entity_type),
+  companyNumber: d.company_number || '—',
+  utr: d.utr || '—',
+  vatNumber: d.vat_number || '—',
+  payeRef: d.paye_ref || '—',
+  vatStagger: d.vat_stagger || 'None',
+  mtdEnabled: Boolean(d.mtd_enabled),
+  payrollFrequency: d.payroll_frequency || 'None',
+  address: d.registered_address || '',
+  contactName: d.primary_contact_name || '—',
+  contactEmail: d.primary_contact_email || '—',
+  contactPhone: d.primary_contact_phone || '—',
+  accountManagerId: d.account_manager_id || 'u1',
+  aml_status: d.aml_status || 'pending',
+  aml_risk_level: d.aml_risk_level || 'low',
+  aml_check_done_at: d.aml_check_done_at || '',
+  aml_next_review_date: d.aml_next_review_date || '',
+  bio_id_stored: Boolean(d.bio_id_stored),
+  bio_id_provider_or_ref: d.bio_id_provider_or_ref || '',
+  aml_notes: d.aml_notes || '',
+  notes: d.notes || '',
+  el_status: d.el_status || 'not_sent',
+  el_date_sent: d.el_date_sent || '',
+  el_date_signed: d.el_date_signed || '',
+  el_next_review_date: d.el_next_review_date || '',
+  el_ref: d.el_ref || '',
+  el_doc_url: d.el_doc_url || '',
+  el_scope: Array.isArray(d.el_scope) ? d.el_scope : [],
+  officers: Array.isArray(d.officers) ? d.officers : [],
+  key_contacts: Array.isArray(d.key_contacts) ? d.key_contacts : [],
+  lastContactedAt: d.last_contacted_at || null,
+  lastContactedById: d.last_contacted_by_id || 'u1',
+  chLastSyncedAt: d.ch_last_synced_at || null,
+  yearEnd:
+    d.year_end_day && d.year_end_month
+      ? `${String(d.year_end_day).padStart(2, '0')} ${MONTH_NAMES[(d.year_end_month - 1) % 12]}`
+      : d.year_end || '—',
+  isActive: d.is_active !== false,
+});
 
-const mapJobFromDb = (j, templates = DEFAULT_TEMPLATES, extras = {}) => {
-  const ex = extras[j.id] || {};
-  return {
-    ...j,
-    clientId: j.client_id,
-    serviceType: j.service_type,
-    period_start: ex.period_start || j.period_start || '',
-    period_end: ex.period_end || j.period_end || '',
-    periodLabel: j.period_label,
-    chaseDate: j.chase_date || '',
-    next_follow_up_date: ex.next_follow_up_date || j.next_follow_up_date || '',
-    original_calculated_deadline: j.original_calculated_deadline || j.statutory_deadline,
-    is_deadline_overridden: ex.is_deadline_overridden !== undefined ? ex.is_deadline_overridden : Boolean(j.is_deadline_overridden),
-    override_reason: ex.override_reason || j.override_reason || '',
-    assigneeId: ex.assigneeId || j.assignee_id || 'u1',
-    reviewerId: ex.reviewerId || j.reviewer_id || 'u1',
-    lastChasedAt: ex.lastChasedAt || j.last_chased_at || null,
-    checklist: Array.isArray(ex.checklist) && ex.checklist.length > 0
-      ? ex.checklist
-      : (Array.isArray(j.checklist) && j.checklist.length > 0 ? j.checklist : makeChecklist(j.service_type, templates)),
-    activityLog: Array.isArray(ex.activityLog) ? ex.activityLog : (Array.isArray(j.activity_log) ? j.activity_log : []),
-  };
-};
+const mapJobFromDb = (j, templates = DEFAULT_TEMPLATES) => ({
+  ...j,
+  clientId: j.client_id,
+  serviceType: j.service_type,
+  period_start: j.period_start || '',
+  period_end: j.period_end || '',
+  periodLabel: j.period_label,
+  chaseDate: j.chase_date || '',
+  filed_at: j.filed_at || '',
+  next_follow_up_date: j.next_follow_up_date || '',
+  original_calculated_deadline: j.original_calculated_deadline || j.statutory_deadline,
+  is_deadline_overridden: Boolean(j.is_deadline_overridden),
+  override_reason: j.override_reason || '',
+  assigneeId: j.assignee_id || 'u1',
+  reviewerId: j.reviewer_id || 'u2',
+  lastChasedAt: j.last_chased_at || null,
+  checklist: Array.isArray(j.checklist) && j.checklist.length > 0 ? j.checklist : makeChecklist(j.service_type, templates),
+  activityLog: Array.isArray(j.activity_log) ? j.activity_log : [],
+});
+
+const mapSaFromDb = (r) => ({
+  id: r.id,
+  fullName: r.full_name,
+  linkedClientId: r.linked_client_id || '',
+  role: r.role || 'Director',
+  utr: r.utr || '',
+  niNumber: r.ni_number || '',
+  dob: r.dob || '',
+  email: r.email || '',
+  phone: r.phone || '',
+  taxYear: r.tax_year || '2025/26',
+  deadline: r.deadline,
+  status: r.status || 'not_started',
+  mtdItsa: Boolean(r.mtd_itsa),
+  poaDue: Boolean(r.poa_due),
+  poaAmount: r.poa_amount ?? '',
+  fee: r.fee ?? '',
+  feeBilled: Boolean(r.fee_billed),
+  filedAt: r.filed_at || '',
+  notes: r.notes || '',
+  createdAt: r.created_at || TODAY,
+});
 
 const mapInvoiceFromDb = (inv) => ({
   ...inv,
@@ -778,16 +792,12 @@ export default function App() {
   const [currentUserId, setCurrentUserId] = useState('u1');
   const [loading, setLoading] = useState(true);
 
-  // Local persistence for extended client/job metadata & Self Assessment register
-  const [clientExtras, setClientExtras] = useState(() => loadLocalJson('pp_client_extras_v2', {}));
-  const [jobExtras, setJobExtras] = useState(() => loadLocalJson('pp_job_extras_v2', {}));
-  const [saRecords, setSaRecords] = useState(() => loadLocalJson('pp_sa_records_v2', []));
-
+  const [saRecords, setSaRecords] = useState([]);
   const [clients, setClients] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [invoices, setInvoices] = useState([]);
-  const [templates, setTemplates] = useState(() => loadLocalJson('pp_templates_v1', DEFAULT_TEMPLATES));
-  const [firmSettings, setFirmSettings] = useState(() => ({ ...DEFAULT_FIRM_SETTINGS, ...loadLocalJson('pp_firm_settings_v1', {}) }));
+  const [templates, setTemplates] = useState(DEFAULT_TEMPLATES);
+  const [firmSettings, setFirmSettings] = useState(DEFAULT_FIRM_SETTINGS);
 
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [selectedClientId, setSelectedClientId] = useState(null);
@@ -821,18 +831,9 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToast(null), 5000);
   };
 
-  useEffect(() => saveLocalJson('pp_templates_v1', templates), [templates]);
-  useEffect(() => saveLocalJson('pp_firm_settings_v1', firmSettings), [firmSettings]);
-  useEffect(() => saveLocalJson('pp_client_extras_v2', clientExtras), [clientExtras]);
-  useEffect(() => saveLocalJson('pp_job_extras_v2', jobExtras), [jobExtras]);
-  useEffect(() => saveLocalJson('pp_sa_records_v2', saRecords), [saRecords]);
-
-  const persistClientExtra = (clientId, patch) => {
-    setClientExtras((prev) => ({ ...prev, [clientId]: { ...(prev[clientId] || {}), ...patch } }));
-  };
-
-  const persistJobExtra = (jobId, patch) => {
-    setJobExtras((prev) => ({ ...prev, [jobId]: { ...(prev[jobId] || {}), ...patch } }));
+  const saveSettingToDb = async (id, data) => {
+    const { error } = await supabase.from('practice_settings').upsert([{ id, data, updated_at: new Date().toISOString() }]);
+    if (error) showToast(`Settings save failed: ${error.message}`);
   };
 
   // Global Cmd/Ctrl + K shortcut
@@ -853,21 +854,36 @@ export default function App() {
     async function loadPracticeData() {
       setLoading(true);
       try {
-        const [clientsRes, jobsRes, invoicesRes] = await Promise.all([
+        const [clientsRes, jobsRes, invoicesRes, saRes, settingsRes] = await Promise.all([
           supabase.from('clients').select('*').order('company_name'),
           supabase.from('jobs').select('*').order('statutory_deadline'),
           supabase.from('invoices').select('*').order('created_at', { ascending: false }),
+          supabase.from('self_assessments').select('*').order('deadline'),
+          supabase.from('practice_settings').select('*'),
         ]);
 
         if (clientsRes.error) showToast(`Clients load failed: ${clientsRes.error.message}`);
         if (jobsRes.error) showToast(`Jobs load failed: ${jobsRes.error.message}`);
         if (invoicesRes.error) showToast(`Invoices load failed: ${invoicesRes.error.message}`);
+        if (saRes.error && saRes.error.code !== 'PGRST205') showToast(`SA100 load failed: ${saRes.error.message}`);
 
-        const cExtras = loadLocalJson('pp_client_extras_v2', {});
-        const jExtras = loadLocalJson('pp_job_extras_v2', {});
-        if (clientsRes.data) setClients(clientsRes.data.map((d) => mapClientFromDb(d, cExtras)));
-        if (jobsRes.data) setJobs(jobsRes.data.map((j) => mapJobFromDb(j, templates, jExtras)));
+        let loadedTemplates = DEFAULT_TEMPLATES;
+        if (settingsRes.data) {
+          const tmplRow = settingsRes.data.find((r) => r.id === 'templates');
+          const firmRow = settingsRes.data.find((r) => r.id === 'firm_settings');
+          if (Array.isArray(tmplRow?.data) && tmplRow.data.length > 0) {
+            loadedTemplates = tmplRow.data;
+            setTemplates(loadedTemplates);
+          }
+          if (firmRow?.data && typeof firmRow.data === 'object') {
+            setFirmSettings({ ...DEFAULT_FIRM_SETTINGS, ...firmRow.data });
+          }
+        }
+
+        if (clientsRes.data) setClients(clientsRes.data.map(mapClientFromDb));
+        if (jobsRes.data) setJobs(jobsRes.data.map((j) => mapJobFromDb(j, loadedTemplates)));
         if (invoicesRes.data) setInvoices(invoicesRes.data.map(mapInvoiceFromDb));
+        if (saRes.data) setSaRecords(saRes.data.map(mapSaFromDb));
       } finally {
         setLoading(false);
       }
@@ -921,12 +937,29 @@ export default function App() {
           ? `${String(ch.year_end_day).padStart(2, '0')} ${MONTH_NAMES[(ch.year_end_month - 1) % 12]}`
           : client.yearEnd;
 
+      const rawOfficers = Array.isArray(ch.officers)
+        ? ch.officers
+        : Array.isArray(ch.directors)
+        ? ch.directors
+        : null;
+      const fetchedOfficers = rawOfficers
+        ? rawOfficers.map((o) => ({
+            name: o.name || o.full_name || 'Unknown',
+            officer_role: o.officer_role || o.role || 'Director',
+            appointed_on: o.appointed_on || null,
+            resigned_on: o.resigned_on || null,
+          }))
+        : client.officers || [];
+
       const updatePayload = {
         company_name: ch.company_name || client.name,
         company_number: ch.company_number || normalized,
         registered_address: ch.registered_address || client.address || null,
         year_end_day: ch.year_end_day || null,
         year_end_month: ch.year_end_month || null,
+        year_end: yearEndStr,
+        officers: fetchedOfficers,
+        ch_last_synced_at: TODAY,
       };
 
       const { error: updateErr } = await supabase.from('clients').update(updatePayload).eq('id', clientId);
@@ -934,13 +967,6 @@ export default function App() {
         showToast(`Sync save failed: ${updateErr.message}`);
         return;
       }
-
-      const fetchedOfficers = Array.isArray(ch.officers) ? ch.officers : client.officers || [];
-      persistClientExtra(clientId, {
-        officers: fetchedOfficers,
-        chLastSyncedAt: TODAY,
-        yearEnd: yearEndStr,
-      });
 
       setClients((prev) =>
         prev.map((c) =>
@@ -975,6 +1001,8 @@ export default function App() {
           const { data } = await supabase
             .from('jobs')
             .update({
+              period_start: periodStart || null,
+              period_end: periodEnd || null,
               statutory_deadline: deadline,
               chase_date: addDaysIso(deadline, -leadDays),
               original_calculated_deadline: deadline,
@@ -983,8 +1011,7 @@ export default function App() {
             .select()
             .single();
           if (data) {
-            persistJobExtra(existing.id, { period_start: periodStart, period_end: periodEnd });
-            setJobs((prev) => prev.map((j) => (j.id === existing.id ? { ...mapJobFromDb(data, templates, jobExtras), period_start: periodStart, period_end: periodEnd } : j)));
+            setJobs((prev) => prev.map((j) => (j.id === existing.id ? mapJobFromDb(data, templates) : j)));
           }
         } else {
           const { data } = await supabase
@@ -994,17 +1021,19 @@ export default function App() {
                 client_id: clientId,
                 service_type: serviceType,
                 period_label: periodLabel,
+                period_start: periodStart || null,
+                period_end: periodEnd || null,
                 chase_date: addDaysIso(deadline, -leadDays),
                 statutory_deadline: deadline,
                 original_calculated_deadline: deadline,
                 status: 'not_started',
+                checklist: makeChecklist(serviceType, templates),
               },
             ])
             .select()
             .single();
           if (data) {
-            persistJobExtra(data.id, { period_start: periodStart, period_end: periodEnd });
-            setJobs((prev) => [{ ...mapJobFromDb(data, templates), period_start: periodStart, period_end: periodEnd }, ...prev]);
+            setJobs((prev) => [mapJobFromDb(data, templates), ...prev]);
           }
         }
       };
@@ -1032,7 +1061,9 @@ export default function App() {
       );
 
       const overrideMsg = skippedOverrideCount > 0 ? ` (${skippedOverrideCount} overridden preserved)` : '';
-      const officerMsg = ch.officers?.length ? ` • ${ch.officers.length} officers` : '';
+      const officerMsg = rawOfficers
+        ? ` • ${fetchedOfficers.length} officer${fetchedOfficers.length === 1 ? '' : 's'}`
+        : ' • API returned no officers array';
       showToast(`Synced ${ch.company_number}: Accounts & CS01 updated${officerMsg}${overrideMsg}`);
     } catch {
       showToast('Network error calling Companies House API');
@@ -1049,7 +1080,9 @@ export default function App() {
       registered_address: clientData.address || null,
       primary_contact_name: clientData.contactName || null,
       primary_contact_email: clientData.contactEmail || null,
+      year_end: clientData.yearEnd || '31 Mar',
       aml_status: clientData.aml_status || 'pending',
+      officers: Array.isArray(chData?.officers) ? chData.officers : [],
       is_active: true,
     };
 
@@ -1059,11 +1092,7 @@ export default function App() {
       return;
     }
 
-    const extra = { yearEnd: clientData.yearEnd || '31 Mar' };
-    if (chData?.officers) extra.officers = chData.officers;
-    persistClientExtra(data.id, extra);
-
-    const mapped = mapClientFromDb(data, { [data.id]: extra });
+    const mapped = mapClientFromDb(data);
     setClients((prev) => [mapped, ...prev]);
     setShowNewClientModal(false);
 
@@ -1079,13 +1108,36 @@ export default function App() {
     const dbPayload = {};
     if (patch.name !== undefined) dbPayload.company_name = patch.name;
     if (patch.entityType !== undefined) dbPayload.entity_type = entityMap[patch.entityType] || 'ltd';
-    if (patch.companyNumber !== undefined) {
-      dbPayload.company_number = patch.companyNumber && patch.companyNumber !== '—' ? normalizeCompanyNumber(patch.companyNumber) : null;
-    }
+    if (patch.companyNumber !== undefined) dbPayload.company_number = patch.companyNumber && patch.companyNumber !== '—' ? normalizeCompanyNumber(patch.companyNumber) : null;
+    if (patch.utr !== undefined) dbPayload.utr = patch.utr && patch.utr !== '—' ? patch.utr : null;
+    if (patch.vatNumber !== undefined) dbPayload.vat_number = patch.vatNumber && patch.vatNumber !== '—' ? patch.vatNumber : null;
+    if (patch.payeRef !== undefined) dbPayload.paye_ref = patch.payeRef && patch.payeRef !== '—' ? patch.payeRef : null;
+    if (patch.yearEnd !== undefined) dbPayload.year_end = patch.yearEnd || null;
+    if (patch.vatStagger !== undefined) dbPayload.vat_stagger = patch.vatStagger || 'None';
+    if (patch.mtdEnabled !== undefined) dbPayload.mtd_enabled = Boolean(patch.mtdEnabled);
+    if (patch.payrollFrequency !== undefined) dbPayload.payroll_frequency = patch.payrollFrequency || 'None';
     if (patch.address !== undefined) dbPayload.registered_address = patch.address || null;
     if (patch.contactName !== undefined) dbPayload.primary_contact_name = patch.contactName || null;
     if (patch.contactEmail !== undefined) dbPayload.primary_contact_email = patch.contactEmail || null;
+    if (patch.contactPhone !== undefined) dbPayload.primary_contact_phone = patch.contactPhone && patch.contactPhone !== '—' ? patch.contactPhone : null;
+    if (patch.accountManagerId !== undefined) dbPayload.account_manager_id = patch.accountManagerId;
     if (patch.aml_status !== undefined) dbPayload.aml_status = patch.aml_status;
+    if (patch.aml_risk_level !== undefined) dbPayload.aml_risk_level = patch.aml_risk_level;
+    if (patch.aml_check_done_at !== undefined) dbPayload.aml_check_done_at = patch.aml_check_done_at || null;
+    if (patch.aml_next_review_date !== undefined) dbPayload.aml_next_review_date = patch.aml_next_review_date || null;
+    if (patch.bio_id_stored !== undefined) dbPayload.bio_id_stored = Boolean(patch.bio_id_stored);
+    if (patch.bio_id_provider_or_ref !== undefined) dbPayload.bio_id_provider_or_ref = patch.bio_id_provider_or_ref || null;
+    if (patch.aml_notes !== undefined) dbPayload.aml_notes = patch.aml_notes || null;
+    if (patch.notes !== undefined) dbPayload.notes = patch.notes || null;
+    if (patch.el_status !== undefined) dbPayload.el_status = patch.el_status;
+    if (patch.el_date_sent !== undefined) dbPayload.el_date_sent = patch.el_date_sent || null;
+    if (patch.el_date_signed !== undefined) dbPayload.el_date_signed = patch.el_date_signed || null;
+    if (patch.el_next_review_date !== undefined) dbPayload.el_next_review_date = patch.el_next_review_date || null;
+    if (patch.el_ref !== undefined) dbPayload.el_ref = patch.el_ref || null;
+    if (patch.el_doc_url !== undefined) dbPayload.el_doc_url = patch.el_doc_url || null;
+    if (patch.el_scope !== undefined) dbPayload.el_scope = patch.el_scope;
+    if (patch.officers !== undefined) dbPayload.officers = patch.officers;
+    if (patch.key_contacts !== undefined) dbPayload.key_contacts = patch.key_contacts;
     if (patch.isActive !== undefined) dbPayload.is_active = patch.isActive;
 
     if (Object.keys(dbPayload).length > 0) {
@@ -1096,7 +1148,6 @@ export default function App() {
       }
     }
 
-    persistClientExtra(clientId, patch);
     setClients((prev) => prev.map((c) => (c.id === clientId ? { ...c, ...patch } : c)));
     if (toastMessage) showToast(toastMessage);
   };
@@ -1151,6 +1202,11 @@ export default function App() {
     const tmpl = templates.find((t) => t.id === form.serviceType) || DEFAULT_TEMPLATES[0];
     const chaseDate = form.chaseDate || addDaysIso(form.statutory_deadline, -tmpl.chaseLeadDays);
 
+    const initLog = [
+      { id: `act-${Date.now()}`, type: 'note', userId: currentUserId, message: form.autoCreatedNote || 'Job created.', date: `${TODAY} ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` },
+    ];
+    const initChecklist = makeChecklist(form.serviceType, templates);
+
     const { data, error } = await supabase
       .from('jobs')
       .insert([
@@ -1158,10 +1214,17 @@ export default function App() {
           client_id: form.clientId,
           service_type: form.serviceType,
           period_label: form.periodLabel,
+          period_start: form.period_start || null,
+          period_end: form.period_end || null,
           chase_date: chaseDate,
           statutory_deadline: form.statutory_deadline,
           original_calculated_deadline: form.statutory_deadline,
           status: form.status || 'not_started',
+          filed_at: form.status === 'filed' ? TODAY : null,
+          assignee_id: form.assigneeId || currentUserId,
+          reviewer_id: form.reviewerId || 'u2',
+          checklist: initChecklist,
+          activity_log: initLog,
         },
       ])
       .select()
@@ -1172,19 +1235,7 @@ export default function App() {
       return null;
     }
 
-    const extra = {
-      period_start: form.period_start || '',
-      period_end: form.period_end || '',
-      assigneeId: form.assigneeId || currentUserId,
-      reviewerId: form.reviewerId || 'u1',
-      checklist: makeChecklist(form.serviceType, templates),
-      activityLog: [
-        { id: `act-${Date.now()}`, type: 'note', userId: currentUserId, message: form.autoCreatedNote || 'Job created.', date: `${TODAY} ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` },
-      ],
-    };
-    persistJobExtra(data.id, extra);
-
-    const mapped = mapJobFromDb(data, templates, { [data.id]: extra });
+    const mapped = mapJobFromDb(data, templates);
     setJobs((prev) => [mapped, ...prev]);
     setShowNewJobModal(false);
     if (!form.silent) showToast(`Added ${getServiceObj(form.serviceType).short} job`);
@@ -1195,14 +1246,23 @@ export default function App() {
     const dbPatch = {};
     if (patch.status !== undefined) dbPatch.status = patch.status;
     if (patch.statutory_deadline !== undefined) dbPatch.statutory_deadline = patch.statutory_deadline;
-    if (patch.chaseDate !== undefined) dbPatch.chase_date = patch.chaseDate;
+    if (patch.chaseDate !== undefined) dbPatch.chase_date = patch.chaseDate || null;
     if (patch.periodLabel !== undefined) dbPatch.period_label = patch.periodLabel;
+    if (patch.period_start !== undefined) dbPatch.period_start = patch.period_start || null;
+    if (patch.period_end !== undefined) dbPatch.period_end = patch.period_end || null;
+    if (patch.filed_at !== undefined) dbPatch.filed_at = patch.filed_at || null;
+    if (patch.next_follow_up_date !== undefined) dbPatch.next_follow_up_date = patch.next_follow_up_date || null;
+    if (patch.is_deadline_overridden !== undefined) dbPatch.is_deadline_overridden = Boolean(patch.is_deadline_overridden);
+    if (patch.override_reason !== undefined) dbPatch.override_reason = patch.override_reason || null;
+    if (patch.assigneeId !== undefined) dbPatch.assignee_id = patch.assigneeId;
+    if (patch.reviewerId !== undefined) dbPatch.reviewer_id = patch.reviewerId;
+    if (patch.checklist !== undefined) dbPatch.checklist = patch.checklist;
+    if (patch.activityLog !== undefined) dbPatch.activity_log = patch.activityLog;
 
     if (Object.keys(dbPatch).length > 0) {
       const { error } = await supabase.from('jobs').update(dbPatch).eq('id', jobId);
       if (error) { showToast(`Job update failed: ${error.message}`); return; }
     }
-    persistJobExtra(jobId, patch);
     setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, ...patch } : j)));
   };
 
@@ -1213,15 +1273,20 @@ export default function App() {
     const sLabel = getStatusObj(newStatus).label;
     const nowTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-    const { error } = await supabase.from('jobs').update({ status: newStatus }).eq('id', jobId);
-    if (error) { showToast(`Status update failed: ${error.message}`); return; }
-
+    const nextFiledAt = newStatus === 'filed' ? (target.filed_at || TODAY) : '';
     const updatedLog = [
-      { id: `act-${Date.now()}`, type: 'status', userId: currentUserId, message: `Changed status to ${sLabel}`, date: `${TODAY} ${nowTime}` },
+      { id: `act-${Date.now()}`, type: 'status', userId: currentUserId, message: `Changed status to ${sLabel}${newStatus === 'filed' ? ` (Submitted ${formatDateShort(nextFiledAt)})` : ''}`, date: `${TODAY} ${nowTime}` },
       ...(target.activityLog || []),
     ];
-    persistJobExtra(jobId, { activityLog: updatedLog });
-    setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, status: newStatus, activityLog: updatedLog } : j)));
+
+    const { error } = await supabase.from('jobs').update({
+      status: newStatus,
+      filed_at: nextFiledAt || null,
+      activity_log: updatedLog,
+    }).eq('id', jobId);
+    if (error) { showToast(`Status update failed: ${error.message}`); return; }
+
+    setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, status: newStatus, filed_at: nextFiledAt, activityLog: updatedLog } : j)));
 
     // Silent Recurring Roll-Forward when marked Filed
     let autoCreatedJobId = null;
@@ -1295,18 +1360,22 @@ export default function App() {
     const jobSnapshot = { ...job };
     const nowTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-    const { error } = await supabase.from('jobs').update({ status: 'waiting_on_client' }).eq('id', jobId);
-    if (error) { showToast(`Log chase failed: ${error.message}`); return; }
-
     const updatedLog = [
       { id: `act-${Date.now()}`, type: 'chase', userId: currentUserId, message: `Logged chase with ${client?.contactName || 'client'} — awaiting records.`, date: `${TODAY} ${nowTime}` },
       ...(job.activityLog || []),
     ];
-    persistJobExtra(jobId, { lastChasedAt: TODAY, next_follow_up_date: '', activityLog: updatedLog });
+    const { error } = await supabase.from('jobs').update({
+      status: 'waiting_on_client',
+      last_chased_at: TODAY,
+      next_follow_up_date: null,
+      activity_log: updatedLog,
+    }).eq('id', jobId);
+    if (error) { showToast(`Log chase failed: ${error.message}`); return; }
+
     setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, status: 'waiting_on_client', lastChasedAt: TODAY, next_follow_up_date: '', activityLog: updatedLog } : j)));
 
     if (client) {
-      persistClientExtra(client.id, { lastContactedAt: TODAY, lastContactedById: currentUserId });
+      await supabase.from('clients').update({ last_contacted_at: TODAY, last_contacted_by_id: currentUserId }).eq('id', client.id);
       setClients((prev) => prev.map((c) => (c.id === client.id ? { ...c, lastContactedAt: TODAY, lastContactedById: currentUserId } : c)));
     }
     showToast(`Chase logged for ${client?.name || 'client'}`, async () => {
@@ -1320,7 +1389,7 @@ export default function App() {
       prev.map((j) => {
         if (j.id !== jobId) return j;
         const nextList = j.checklist.map((t) => (t.id === taskId ? { ...t, done: !t.done } : t));
-        persistJobExtra(jobId, { checklist: nextList });
+        supabase.from('jobs').update({ checklist: nextList }).eq('id', jobId);
         return { ...j, checklist: nextList };
       })
     );
@@ -1332,7 +1401,7 @@ export default function App() {
       prev.map((j) => {
         if (j.id !== jobId) return j;
         const nextList = [...j.checklist, { id: `custom-${Date.now()}`, title: title.trim(), done: false, custom: true }];
-        persistJobExtra(jobId, { checklist: nextList });
+        supabase.from('jobs').update({ checklist: nextList }).eq('id', jobId);
         return { ...j, checklist: nextList };
       })
     );
@@ -1346,7 +1415,7 @@ export default function App() {
       prev.map((j) => {
         if (j.id !== jobId) return j;
         const nextLog = [{ id: `act-${Date.now()}`, type: 'note', userId: currentUserId, message: text.trim(), date: `${TODAY} ${nowTime}` }, ...(j.activityLog || [])];
-        persistJobExtra(jobId, { activityLog: nextLog });
+        supabase.from('jobs').update({ activity_log: nextLog }).eq('id', jobId);
         return { ...j, activityLog: nextLog };
       })
     );
@@ -1359,55 +1428,90 @@ export default function App() {
     showToast(`Copied ${label}`);
   };
 
-  // --- Self Assessment CRUD + Silent Roll-Forward ---
-  const handleSaveSaRecord = (data, editingId = null) => {
+  // --- Self Assessment CRUD + Silent Roll-Forward (Supabase) ---
+  const handleSaveSaRecord = async (data, editingId = null) => {
+    const dbPayload = {
+      full_name: data.fullName,
+      linked_client_id: data.linkedClientId || null,
+      role: data.role || 'Director',
+      utr: data.utr || null,
+      ni_number: data.niNumber || null,
+      dob: data.dob || null,
+      email: data.email || null,
+      phone: data.phone || null,
+      tax_year: data.taxYear,
+      deadline: data.deadline,
+      status: data.status || 'not_started',
+      mtd_itsa: Boolean(data.mtdItsa),
+      poa_due: Boolean(data.poaDue),
+      poa_amount: data.poaAmount ? Number(data.poaAmount) : null,
+      fee: data.fee ? Number(data.fee) : null,
+      fee_billed: Boolean(data.feeBilled),
+      filed_at: data.status === 'filed' ? (data.filedAt || TODAY) : null,
+      notes: data.notes || null,
+    };
+
     if (editingId) {
-      setSaRecords((prev) => prev.map((r) => (r.id === editingId ? { ...r, ...data } : r)));
+      const { data: updated, error } = await supabase.from('self_assessments').update(dbPayload).eq('id', editingId).select().single();
+      if (error) { showToast(`SA100 update failed: ${error.message}`); return; }
+      setSaRecords((prev) => prev.map((r) => (r.id === editingId ? mapSaFromDb(updated) : r)));
       showToast(`Updated SA100 for ${data.fullName}`);
     } else {
-      const rec = {
-        id: `sa-${Date.now()}`,
-        createdAt: TODAY,
-        ...data,
-      };
-      setSaRecords((prev) => [rec, ...prev]);
+      const { data: inserted, error } = await supabase.from('self_assessments').insert([dbPayload]).select().single();
+      if (error) { showToast(`SA100 save failed: ${error.message}`); return; }
+      setSaRecords((prev) => [mapSaFromDb(inserted), ...prev]);
       showToast(`Added ${data.fullName} to Self Assessment`);
     }
     setSaModalState(null);
   };
 
-  const handleSaStatusChange = (recId, newStatus) => {
+  const handleSaStatusChange = async (recId, newStatus) => {
     const target = saRecords.find((r) => r.id === recId);
     if (!target || target.status === newStatus) return;
     const snapshot = { ...target };
+    const nextFiledAt = newStatus === 'filed' ? (target.filedAt || TODAY) : null;
 
-    let nextRec = null;
+    const { error } = await supabase.from('self_assessments').update({ status: newStatus, filed_at: nextFiledAt }).eq('id', recId);
+    if (error) { showToast(`SA100 status update failed: ${error.message}`); return; }
+
+    let createdNext = null;
     if (newStatus === 'filed') {
       const nextTaxYear = getNextTaxYear(target.taxYear);
       const exists = saRecords.some((r) => r.fullName.toLowerCase() === target.fullName.toLowerCase() && r.taxYear === nextTaxYear && r.id !== target.id);
       if (!exists) {
-        nextRec = {
-          ...target,
-          id: `sa-${Date.now()}`,
-          taxYear: nextTaxYear,
+        const { data: nextRow } = await supabase.from('self_assessments').insert([{
+          full_name: target.fullName,
+          linked_client_id: target.linkedClientId || null,
+          role: target.role || 'Director',
+          utr: target.utr || null,
+          ni_number: target.niNumber || null,
+          email: target.email || null,
+          phone: target.phone || null,
+          tax_year: nextTaxYear,
           deadline: getSaDeadlineFromTaxYear(nextTaxYear),
           status: 'not_started',
-          feeBilled: false,
+          mtd_itsa: Boolean(target.mtdItsa),
+          poa_due: false,
+          fee: target.fee ? Number(target.fee) : null,
+          fee_billed: false,
           notes: `Auto-rolled from filed ${target.taxYear} return.`,
-        };
+        }]).select().single();
+        if (nextRow) createdNext = mapSaFromDb(nextRow);
       }
     }
 
     setSaRecords((prev) => {
-      const updated = prev.map((r) => (r.id === recId ? { ...r, status: newStatus } : r));
-      return nextRec ? [nextRec, ...updated] : updated;
+      const updated = prev.map((r) => (r.id === recId ? { ...r, status: newStatus, filedAt: nextFiledAt || '' } : r));
+      return createdNext ? [createdNext, ...updated] : updated;
     });
 
     showToast(
-      nextRec ? `SA100 marked Filed • Rolled forward to ${nextRec.taxYear}` : `SA100 status: ${getStatusObj(newStatus).label}`,
+      createdNext ? `SA100 marked Filed • Rolled forward to ${createdNext.taxYear}` : `SA100 status: ${getStatusObj(newStatus).label}`,
       newStatus === 'filed'
-        ? () => {
-            setSaRecords((prev) => prev.filter((r) => r.id !== nextRec?.id).map((r) => (r.id === recId ? snapshot : r)));
+        ? async () => {
+            await supabase.from('self_assessments').update({ status: snapshot.status, filed_at: snapshot.filedAt || null }).eq('id', recId);
+            if (createdNext) await supabase.from('self_assessments').delete().eq('id', createdNext.id);
+            setSaRecords((prev) => prev.filter((r) => r.id !== createdNext?.id).map((r) => (r.id === recId ? snapshot : r)));
           }
         : null
     );
@@ -1416,8 +1520,10 @@ export default function App() {
   const requestDeleteSaRecord = (rec) => {
     setConfirmDelete({
       title: `Remove ${rec.fullName} (${rec.taxYear})?`,
-      message: 'This will remove this Self Assessment return from the tracker.',
-      onConfirm: () => {
+      message: 'This will remove this Self Assessment return from Supabase.',
+      onConfirm: async () => {
+        const { error } = await supabase.from('self_assessments').delete().eq('id', rec.id);
+        if (error) { showToast(`Delete failed: ${error.message}`); setConfirmDelete(null); return; }
         setSaRecords((prev) => prev.filter((r) => r.id !== rec.id));
         setConfirmDelete(null);
         showToast(`Removed ${rec.fullName}`);
@@ -1504,7 +1610,7 @@ export default function App() {
         client_id: data.client_id, job_id: data.job_id || null, description: data.description,
         amount_net: data.amount_net, vat_amount: data.vat_amount, amount_gross: data.amount_gross,
         amount_paid: data.amount_paid, status: data.status, due_date: data.due_date,
-        date_paid: data.date_paid || null, payment_method: data.payment_method,
+        date_paid: data.date_paid || null, payment_method: data.payment_method, line_items: data.line_items || [],
       };
       const { error } = await supabase.from('invoices').update(dbPatch).eq('id', editingId);
       if (error) { showToast(`Invoice save failed: ${error.message}`); return; }
@@ -1517,7 +1623,7 @@ export default function App() {
         invoice_ref: invoiceRef, client_id: data.client_id, job_id: data.job_id || null, description: data.description,
         amount_net: data.amount_net, vat_amount: data.vat_amount, amount_gross: data.amount_gross,
         amount_paid: data.amount_paid, status: data.status, date_raised: data.date_raised || TODAY,
-        due_date: data.due_date, date_paid: data.date_paid || null, payment_method: data.payment_method,
+        due_date: data.due_date, date_paid: data.date_paid || null, payment_method: data.payment_method, line_items: data.line_items || [],
       };
       const { data: inserted, error } = await supabase.from('invoices').insert([dbInsert]).select().single();
       if (error) { showToast(`Invoice creation failed: ${error.message}`); return; }
@@ -1583,11 +1689,11 @@ export default function App() {
   };
 
   const handleExportJobsCsv = (filteredJobs) => {
-    const headers = ['client', 'service', 'period_start', 'period_end', 'period', 'status', 'chase_date', 'statutory_deadline', 'overridden', 'assignee'];
+    const headers = ['client', 'service', 'period_start', 'period_end', 'period', 'status', 'chase_date', 'statutory_deadline', 'submitted_date', 'overridden', 'assignee'];
     const rows = filteredJobs.map((j) => [
       clients.find((c) => c.id === j.clientId)?.name || '', getServiceObj(j.serviceType).short,
       j.period_start || '', j.period_end || '', j.periodLabel, getStatusObj(j.status).label,
-      j.chaseDate || '', j.statutory_deadline || '', j.is_deadline_overridden ? 'Yes' : 'No', getUserObj(j.assigneeId).name,
+      j.chaseDate || '', j.statutory_deadline || '', j.filed_at || '', j.is_deadline_overridden ? 'Yes' : 'No', getUserObj(j.assigneeId).name,
     ]);
     downloadCsvFile(`practicepulse-jobs-${TODAY}.csv`, headers, rows);
     showToast(`Exported ${filteredJobs.length} jobs to CSV`);
@@ -2762,9 +2868,27 @@ function DeadlineMatrixView({ jobs, clients, filters, setFilters, onSelectJob, o
 // ============================================================
 function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilters, onSelectJob, onStatusChange, onDeleteJob, onExportCsv, onOpenNewJob }) {
   const [sortBy, setSortBy] = useState('deadline');
+  const [sortDir, setSortDir] = useState('asc');
+  const [hideFiled, setHideFiled] = useState(false);
+
+  const toggleSort = (col) => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(col);
+      setSortDir('asc');
+    }
+  };
+
+  const sortArrow = (col) => {
+    if (sortBy !== col) return <ArrowUpDown className="inline h-3 w-3 opacity-40" />;
+    return <span className="inline-block ml-0.5 text-indigo-600">{sortDir === 'asc' ? '↑' : '↓'}</span>;
+  };
+
   const filteredJobs = useMemo(() => {
     const list = jobs.filter((j) => {
       const client = clients.find((c) => c.id === j.clientId);
+      if (hideFiled && j.status === 'filed') return false;
       if (filters.search && !client?.name.toLowerCase().includes(filters.search.toLowerCase()) && !j.periodLabel.toLowerCase().includes(filters.search.toLowerCase())) return false;
       if (filters.service !== 'all' && j.serviceType !== filters.service) return false;
       if (filters.assignee !== 'all' && j.assigneeId !== filters.assignee) return false;
@@ -2772,8 +2896,28 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
       if (filters.overdueOnly && !isOverdue(j)) return false;
       return true;
     });
-    return list.sort((a, b) => (sortBy === 'chase' ? (a.chaseDate || '').localeCompare(b.chaseDate || '') : (a.statutory_deadline || '').localeCompare(b.statutory_deadline || '')));
-  }, [jobs, clients, filters, sortBy]);
+    const mult = sortDir === 'asc' ? 1 : -1;
+    return list.sort((a, b) => {
+      let va = '', vb = '';
+      if (sortBy === 'client') {
+        va = clients.find((c) => c.id === a.clientId)?.name || '';
+        vb = clients.find((c) => c.id === b.clientId)?.name || '';
+      } else if (sortBy === 'status') {
+        va = getStatusObj(a.status).label;
+        vb = getStatusObj(b.status).label;
+      } else if (sortBy === 'chase') {
+        va = a.chaseDate || '9999-99-99';
+        vb = b.chaseDate || '9999-99-99';
+      } else if (sortBy === 'filed_at') {
+        va = a.filed_at || '9999-99-99';
+        vb = b.filed_at || '9999-99-99';
+      } else {
+        va = a.statutory_deadline || '9999-99-99';
+        vb = b.statutory_deadline || '9999-99-99';
+      }
+      return va.localeCompare(vb) * mult;
+    });
+  }, [jobs, clients, filters, sortBy, sortDir, hideFiled]);
 
   return (
     <div className="space-y-4">
@@ -2788,6 +2932,9 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
           <select value={filters.status} onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700"><option value="all">All Statuses</option>{STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
           <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700">
             <input type="checkbox" checked={filters.overdueOnly} onChange={(e) => setFilters((f) => ({ ...f, overdueOnly: e.target.checked }))} className="rounded border-slate-300 text-rose-600" /> Overdue only
+          </label>
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700">
+            <input type="checkbox" checked={hideFiled} onChange={(e) => setHideFiled(e.target.checked)} className="rounded border-slate-300 text-indigo-600" /> Hide Filed
           </label>
         </div>
         <div className="flex items-center gap-2">
@@ -2810,11 +2957,12 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Client / Period Covered</th>
+                  <th className="px-4 py-3 cursor-pointer hover:text-slate-800 select-none" onClick={() => toggleSort('client')}>Client / Period Covered {sortArrow('client')}</th>
                   <th className="px-3 py-3">Service</th>
-                  <th className="px-3 py-3">Status (Auto-Rolls on Filed)</th>
-                  <th className="px-3 py-3 cursor-pointer" onClick={() => setSortBy('chase')}>Chase <ArrowUpDown className="inline h-3 w-3" /></th>
-                  <th className="px-3 py-3 cursor-pointer" onClick={() => setSortBy('deadline')}>Statutory Due <ArrowUpDown className="inline h-3 w-3" /></th>
+                  <th className="px-3 py-3 cursor-pointer hover:text-slate-800 select-none" onClick={() => toggleSort('status')}>Status {sortArrow('status')}</th>
+                  <th className="px-3 py-3 cursor-pointer hover:text-slate-800 select-none" onClick={() => toggleSort('chase')}>Chase {sortArrow('chase')}</th>
+                  <th className="px-3 py-3 cursor-pointer hover:text-slate-800 select-none" onClick={() => toggleSort('deadline')}>Statutory Due {sortArrow('deadline')}</th>
+                  <th className="px-3 py-3 cursor-pointer hover:text-slate-800 select-none" onClick={() => toggleSort('filed_at')}>Submitted {sortArrow('filed_at')}</th>
                   <th className="px-3 py-3">Assignee</th>
                   <th className="px-3 py-3 text-right">Actions</th>
                 </tr>
@@ -2843,6 +2991,16 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
                       <td className={`px-3 py-3 tabular-nums font-semibold ${overdue ? 'text-rose-600' : 'text-slate-800'}`}>
                         {formatDateShort(job.statutory_deadline)}
                         {job.is_deadline_overridden && <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 border border-amber-200">Override</span>}
+                      </td>
+                      <td className="px-3 py-3 tabular-nums whitespace-nowrap">
+                        {job.filed_at ? (
+                          <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${job.statutory_deadline && job.filed_at > job.statutory_deadline ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>
+                            {formatDateShort(job.filed_at)}
+                            {job.statutory_deadline && job.filed_at > job.statutory_deadline ? ' (Late)' : ''}
+                          </span>
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
                       </td>
                       <td className="px-3 py-3"><div className="flex items-center gap-1.5"><Avatar userId={job.assigneeId} size="xs" /><span>{getUserObj(job.assigneeId).name}</span></div></td>
                       <td className="px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}>
@@ -3690,7 +3848,7 @@ function SettingsView({ tab, setTab, templates, setTemplates, firmSettings, setF
 
       {tab === 'invoice' && (
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-5 text-xs">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3"><div><h2 className="text-base font-bold text-slate-900">Firm Invoice & PDF Settings</h2><p className="text-slate-500">Persisted locally and used on every PDF invoice and credit note.</p></div><button onClick={() => showToast('Firm invoice settings saved')} className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white">Save Settings</button></div>
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3"><div><h2 className="text-base font-bold text-slate-900">Firm Invoice & PDF Settings</h2><p className="text-slate-500">Persisted locally and used on every PDF invoice and credit note.</p></div><button onClick={() => { saveSettingToDb('firm_settings', firmSettings); showToast('Firm invoice settings saved to Supabase'); }} className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white">Save Settings</button></div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2"><label className="mb-1 block font-semibold text-slate-600">Firm Name</label><input value={firmSettings.firmName} onChange={(e) => setFirmSettings((f) => ({ ...f, firmName: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
             <div className="sm:col-span-2"><label className="mb-1 block font-semibold text-slate-600">Registered Address</label><input value={firmSettings.address} onChange={(e) => setFirmSettings((f) => ({ ...f, address: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
@@ -3807,6 +3965,8 @@ function JobDrawer({ job, client, linkedInvoice, onClose, onStatusChange, onUpda
             <div className="col-span-2"><label className="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Status</label><select value={job.status} onChange={(e) => onStatusChange(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-semibold">{STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></div>
             <div><label className="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Assignee</label><select value={job.assigneeId} onChange={(e) => onUpdateJob({ assigneeId: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">{TEAM_MEMBERS.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>
             <div><label className="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Reviewer</label><select value={job.reviewerId} onChange={(e) => onUpdateJob({ reviewerId: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">{TEAM_MEMBERS.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>
+            <div><label className="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Chase Date</label><input type="date" value={job.chaseDate || ''} onChange={(e) => onUpdateJob({ chaseDate: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" /></div>
+            <div><label className="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Submitted / Filed Date</label><input type="date" value={job.filed_at || ''} onChange={(e) => onUpdateJob({ filed_at: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" /></div>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5 text-xs">
