@@ -26,14 +26,17 @@ export async function GET(
 
   const companyNumber = normalizeCompanyNumber(number);
   const authHeader = `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
+  const baseUrl = `https://api.company-information.service.gov.uk/company/${encodeURIComponent(companyNumber)}`;
+  const fetchOptions: RequestInit = {
+    headers: { Authorization: authHeader, Accept: 'application/json' },
+    cache: 'no-store',
+  };
 
-  const res = await fetch(
-    `https://api.company-information.service.gov.uk/company/${encodeURIComponent(companyNumber)}`,
-    {
-      headers: { Authorization: authHeader, Accept: 'application/json' },
-      cache: 'no-store',
-    }
-  );
+  // Fetch company profile and officers in parallel
+  const [res, officersRes] = await Promise.all([
+    fetch(baseUrl, fetchOptions),
+    fetch(`${baseUrl}/officers?items_per_page=100`, fetchOptions),
+  ]);
 
   if (res.status === 404) {
     return NextResponse.json(
@@ -50,6 +53,15 @@ export async function GET(
   }
 
   const data = await res.json();
+  const officersData = officersRes.ok ? await officersRes.json() : { items: [] };
+
+  const officers = (officersData.items || []).map((o: any) => ({
+    name: o.name,
+    officer_role: o.officer_role || 'director',
+    appointed_on: o.appointed_on || null,
+    resigned_on: o.resigned_on || null,
+  }));
+
   const addr = data.registered_office_address || {};
   const formattedAddress = [
     addr.address_line_1,
@@ -80,5 +92,6 @@ export async function GET(
     cs01_next_made_up_to: data.confirmation_statement?.next_made_up_to || null,
     cs01_next_due: data.confirmation_statement?.next_due || null,
     cs01_overdue: Boolean(data.confirmation_statement?.overdue),
+    officers,
   });
 }
