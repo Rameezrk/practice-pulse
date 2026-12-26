@@ -219,6 +219,81 @@ const CSV_HEADERS = [
   'aml_next_review_date', 'bio_id_stored', 'bio_id_provider_or_ref', 'notes',
 ];
 
+const DEFAULT_ONBOARDING_CHECKLIST = [
+  { id: 'ob-aml', label: 'AML & Biometric ID verified', done: false },
+  { id: 'ob-el', label: 'Engagement Letter signed', done: false },
+  { id: 'ob-648', label: '64-8 / Agent authorisation requested', done: false },
+  { id: 'ob-clear', label: 'Prior accountant clearance letter sent', done: false },
+  { id: 'ob-auth', label: 'Companies House auth code logged', done: false },
+];
+
+const EMAIL_TEMPLATES = [
+  {
+    id: 'records_request',
+    label: 'Records Request',
+    subject: (client, job) => `Records needed: ${job ? `${getServiceObj(job.serviceType).short} (${job.periodLabel})` : client?.name}`,
+    body: (client, job, firm) =>
+      `Hi ${client?.contactName?.split(' ')[0] || 'there'},\n\nJust a quick reminder that we need the remaining records for ${client?.name}${job ? ` — ${getServiceObj(job.serviceType).label} (${job.periodLabel}), statutory deadline ${formatDateShort(job.statutory_deadline)}` : ''}.\n${job?.missing_items?.length ? `\nStill missing:\n${job.missing_items.map((m) => `- ${m}`).join('\n')}\n` : ''}\nPlease send these over when you have a moment so we can keep everything on track.\n\nThanks,\n${firm?.firmName || 'The Team'}`,
+  },
+  {
+    id: 'draft_approval',
+    label: 'Draft Accounts Approval',
+    subject: (client, job) => `Draft accounts for approval — ${client?.name}${job ? ` (${job.periodLabel})` : ''}`,
+    body: (client, job, firm) =>
+      `Hi ${client?.contactName?.split(' ')[0] || 'there'},\n\nPlease find attached the draft accounts${job ? ` for ${job.periodLabel}` : ''} for your review and approval. The filing deadline is ${job ? formatDateShort(job.statutory_deadline) : 'coming up soon'}.\n\nLet us know if you have any questions or are happy to approve and sign.\n\nKind regards,\n${firm?.firmName || 'The Team'}`,
+  },
+  {
+    id: 'vat_liability',
+    label: 'VAT Liability Reminder',
+    subject: (client, job) => `VAT Return reminder — ${client?.name}${job ? ` (${job.periodLabel})` : ''}`,
+    body: (client, job, firm) =>
+      `Hi ${client?.contactName?.split(' ')[0] || 'there'},\n\nYour VAT return${job ? ` (${job.periodLabel})` : ''} is due by ${job ? formatDateShort(job.statutory_deadline) : 'the 7th'}. Please confirm you are happy for us to submit and ensure payment is scheduled for the due date.\n\nThanks,\n${firm?.firmName || 'The Team'}`,
+  },
+  {
+    id: 'sa_chase',
+    label: 'SA100 Records Chase',
+    subject: (client) => `Self Assessment (SA100) records request — ${client?.name || ''}`,
+    body: (client, _job, firm) =>
+      `Hi ${client?.contactName?.split(' ')[0] || 'there'},\n\nPlease send over your Self Assessment records (P60/P11D, bank interest, dividends, rental income/expenses, pension contributions) so we can prepare your tax return well ahead of the 31 January deadline.\n\nKind regards,\n${firm?.firmName || 'The Team'}`,
+  },
+  {
+    id: 'overdue_invoice',
+    label: 'Overdue Invoice Reminder',
+    subject: (client) => `Friendly reminder: Overdue invoice — ${client?.name || ''}`,
+    body: (client, _job, firm) =>
+      `Hi ${client?.contactName?.split(' ')[0] || 'there'},\n\nJust a polite reminder that there is an overdue balance on your account with ${firm?.firmName || 'us'}.\n\nIf you have already sent payment, please disregard this note. Otherwise, we would appreciate payment at your earliest convenience.\n\nKind regards,\n${firm?.firmName || 'The Team'}`,
+  },
+];
+
+const getMtdWave = (qualifyingIncome) => {
+  const inc = Number(qualifyingIncome) || 0;
+  if (inc >= 50000) return { label: 'Wave 1 (Apr 2026)', className: 'bg-rose-50 text-rose-700 border-rose-200' };
+  if (inc >= 30000) return { label: 'Wave 2 (Apr 2027)', className: 'bg-amber-50 text-amber-800 border-amber-200' };
+  if (inc >= 20000) return { label: 'Wave 3 (Apr 2028)', className: 'bg-sky-50 text-sky-700 border-sky-200' };
+  return null;
+};
+
+const suggestNextClientRef = (clients) => {
+  let maxNum = 0;
+  clients.forEach((c) => {
+    const m = String(c.client_ref || '').match(/(\d+)$/);
+    if (m) maxNum = Math.max(maxNum, Number(m[1]));
+  });
+  return `CL-${String(maxNum + 1).padStart(3, '0')}`;
+};
+
+const parseBoolCsv = (val) => ['true', 'yes', '1', 'y'].includes(String(val || '').trim().toLowerCase());
+const parseDateCsv = (val) => {
+  const s = String(val || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+};
+
+const daysLeftForSoftDelete = (deletedAtIso) => {
+  if (!deletedAtIso) return 30;
+  const diffDays = Math.floor((Date.now() - new Date(deletedAtIso).getTime()) / (1000 * 60 * 60 * 24));
+  return Math.max(0, 30 - diffDays);
+};
+
 const SAMPLE_CSV = `${CSV_HEADERS.join(',')}
 Wharfedale Bakery Ltd,Limited Company,11928374,55102 93847,GB 309 1122 33,120/WB99210,31 Mar,1 Mar/Jun/Sep/Dec,false,Monthly,Claire Foster,claire@wharfedalebakery.co.uk,01943 881022,"12 Kirkgate, Otley LS21 3HJ",low,2026-06-15,2028-06-15,true,Thirdfort #TF-9102,Uses Xero + Dext`;
 
@@ -586,6 +661,9 @@ const mapClientFromDb = (d) => ({
   lastContactedAt: d.last_contacted_at || null,
   lastContactedById: d.last_contacted_by_id || 'u1',
   chLastSyncedAt: d.ch_last_synced_at || null,
+  client_ref: d.client_ref || '',
+  onboarding_checklist: Array.isArray(d.onboarding_checklist) && d.onboarding_checklist.length > 0 ? d.onboarding_checklist : DEFAULT_ONBOARDING_CHECKLIST,
+  deleted_at: d.deleted_at || null,
   yearEnd:
     d.year_end_day && d.year_end_month
       ? `${String(d.year_end_day).padStart(2, '0')} ${MONTH_NAMES[(d.year_end_month - 1) % 12]}`
@@ -611,6 +689,11 @@ const mapJobFromDb = (j, templates = DEFAULT_TEMPLATES) => ({
   lastChasedAt: j.last_chased_at || null,
   checklist: Array.isArray(j.checklist) && j.checklist.length > 0 ? j.checklist : makeChecklist(j.service_type, templates),
   activityLog: Array.isArray(j.activity_log) ? j.activity_log : [],
+  missing_items: Array.isArray(j.missing_items) ? j.missing_items : [],
+  budgeted_hours: j.budgeted_hours ?? '',
+  logged_hours: j.logged_hours ?? '',
+  prior_period_note: j.prior_period_note || '',
+  deleted_at: j.deleted_at || null,
 });
 
 const mapSaFromDb = (r) => ({
@@ -633,6 +716,8 @@ const mapSaFromDb = (r) => ({
   feeBilled: Boolean(r.fee_billed),
   filedAt: r.filed_at || '',
   notes: r.notes || '',
+  qualifyingIncome: r.qualifying_income ?? '',
+  deleted_at: r.deleted_at || null,
   createdAt: r.created_at || TODAY,
 });
 
@@ -643,6 +728,7 @@ const mapInvoiceFromDb = (inv) => ({
   amount_gross: Number(inv.amount_gross || 0),
   amount_paid: Number(inv.amount_paid || 0),
   line_items: Array.isArray(inv.line_items) ? inv.line_items : [],
+  deleted_at: inv.deleted_at || null,
   status: getEffectiveInvoiceStatus(inv),
 });
 
@@ -895,20 +981,24 @@ export default function App() {
   const currentUser = getUserObj(currentUserId);
   const selectedJob = jobs.find((j) => j.id === selectedJobId) || null;
   const selectedClient = clients.find((c) => c.id === selectedClientId) || null;
-  const activeClientIds = useMemo(() => new Set(clients.filter((c) => c.isActive !== false).map((c) => c.id)), [clients]);
+  const visibleClients = useMemo(() => clients.filter((c) => !c.deleted_at), [clients]);
+  const visibleJobs = useMemo(() => jobs.filter((j) => !j.deleted_at), [jobs]);
+  const visibleInvoices = useMemo(() => invoices.filter((i) => !i.deleted_at), [invoices]);
+  const visibleSaRecords = useMemo(() => saRecords.filter((r) => !r.deleted_at), [saRecords]);
+  const activeClientIds = useMemo(() => new Set(visibleClients.filter((c) => c.isActive !== false).map((c) => c.id)), [visibleClients]);
 
   const kpis = useMemo(() => {
-    const activeJobs = jobs.filter((j) => activeClientIds.has(j.clientId));
-    const outstandingFees = invoices
+    const activeJobs = visibleJobs.filter((j) => activeClientIds.has(j.clientId));
+    const outstandingFees = visibleInvoices
       .filter((i) => i.status !== 'draft' && i.status !== 'credit_note' && i.status !== 'credited')
       .reduce((sum, i) => sum + getInvoiceOutstanding(i), 0);
-    const saOpen = saRecords.filter((r) => r.status !== 'filed').length;
+    const saOpen = visibleSaRecords.filter((r) => r.status !== 'filed').length;
     return {
       overdue: activeJobs.filter(isOverdue).length,
       dueThisMonth: activeJobs.filter(isDueThisMonth).length,
       waitingClient: activeJobs.filter((j) => j.status === 'waiting_on_client' || j.status === 'chase_client').length,
       inReview: activeJobs.filter((j) => j.status === 'in_review').length,
-      amlDue: clients.filter(isAmlDueOrOverdue).length,
+      amlDue: visibleClients.filter(isAmlDueOrOverdue).length,
       outstandingFees,
       saOpen,
     };
@@ -1080,7 +1170,9 @@ export default function App() {
       registered_address: clientData.address || null,
       primary_contact_name: clientData.contactName || null,
       primary_contact_email: clientData.contactEmail || null,
+      client_ref: clientData.client_ref || suggestNextClientRef(clients),
       year_end: clientData.yearEnd || '31 Mar',
+      onboarding_checklist: DEFAULT_ONBOARDING_CHECKLIST,
       aml_status: clientData.aml_status || 'pending',
       officers: Array.isArray(chData?.officers) ? chData.officers : [],
       is_active: true,
@@ -1106,6 +1198,8 @@ export default function App() {
   const handleUpdateClientPatch = async (clientId, patch, toastMessage) => {
     const entityMap = { 'Limited Company': 'ltd', 'Sole Trader': 'sole_trader', Partnership: 'partnership' };
     const dbPayload = {};
+    if (patch.client_ref !== undefined) dbPayload.client_ref = patch.client_ref || null;
+    if (patch.onboarding_checklist !== undefined) dbPayload.onboarding_checklist = patch.onboarding_checklist;
     if (patch.name !== undefined) dbPayload.company_name = patch.name;
     if (patch.entityType !== undefined) dbPayload.entity_type = entityMap[patch.entityType] || 'ltd';
     if (patch.companyNumber !== undefined) dbPayload.company_number = patch.companyNumber && patch.companyNumber !== '—' ? normalizeCompanyNumber(patch.companyNumber) : null;
@@ -1157,14 +1251,10 @@ export default function App() {
       title: `Delete ${client.name}?`,
       message: 'This will permanently delete the client and any linked jobs/invoices in Supabase.',
       onConfirm: async () => {
-        const { error } = await supabase.from('clients').delete().eq('id', client.id);
-        if (error) {
-          showToast(`Delete failed: ${error.message}`);
-          setConfirmDelete(null);
-          return;
-        }
-        setClients((prev) => prev.filter((c) => c.id !== client.id));
-        setJobs((prev) => prev.filter((j) => j.clientId !== client.id));
+        const nowIso = new Date().toISOString();
+        const { error } = await supabase.from('clients').update({ deleted_at: nowIso }).eq('id', client.id);
+        if (error) { showToast(`Delete failed: ${error.message}`); setConfirmDelete(null); return; }
+        setClients((prev) => prev.map((c) => (c.id === client.id ? { ...c, deleted_at: nowIso } : c)));
         if (selectedClientId === client.id) setSelectedClientId(null);
         setConfirmDelete(null);
         showToast(`Deleted ${client.name}`);
@@ -1176,23 +1266,50 @@ export default function App() {
     const entityMap = { 'limited company': 'ltd', ltd: 'ltd', 'sole trader': 'sole_trader', sole_trader: 'sole_trader', partnership: 'partnership' };
     const payloads = newRows
       .filter((r) => r.company_name?.trim())
-      .map((r) => ({
-        company_name: r.company_name.trim(),
-        entity_type: entityMap[String(r.entity_type || 'ltd').toLowerCase()] || 'ltd',
-        company_number: r.company_number ? normalizeCompanyNumber(r.company_number) : null,
-        registered_address: r.address || null,
-        primary_contact_name: r.contact_name || null,
-        primary_contact_email: r.contact_email || null,
-        aml_status: r.aml_check_done_at ? 'verified' : 'pending',
-        is_active: true,
-      }));
+      .map((r) => {
+        const doneAt = parseDateCsv(r.aml_check_done_at);
+        const reviewAt = parseDateCsv(r.aml_next_review_date);
+        const amlStatus = !doneAt
+          ? 'pending'
+          : reviewAt && daysFromToday(reviewAt) < 0
+          ? 'expired'
+          : reviewAt && daysFromToday(reviewAt) <= 30
+          ? 'due_soon'
+          : 'verified';
+        return {
+          client_ref: r.client_ref?.trim() || null,
+          company_name: r.company_name.trim(),
+          entity_type: entityMap[String(r.entity_type || 'ltd').toLowerCase()] || 'ltd',
+          company_number: r.company_number ? normalizeCompanyNumber(r.company_number) : null,
+          utr: r.utr?.trim() || null,
+          vat_number: r.vat_number?.trim() || null,
+          paye_ref: r.paye_ref?.trim() || null,
+          year_end: r.year_end?.trim() || null,
+          vat_stagger: r.vat_stagger?.trim() || 'None',
+          mtd_enabled: parseBoolCsv(r.mtd_enabled),
+          payroll_frequency: r.payroll_frequency?.trim() || 'None',
+          registered_address: r.address?.trim() || null,
+          primary_contact_name: r.contact_name?.trim() || null,
+          primary_contact_email: r.contact_email?.trim() || null,
+          primary_contact_phone: r.contact_phone?.trim() || null,
+          aml_risk_level: ['low', 'medium', 'high'].includes(String(r.aml_risk_level || '').toLowerCase()) ? String(r.aml_risk_level).toLowerCase() : 'low',
+          aml_check_done_at: doneAt,
+          aml_next_review_date: reviewAt,
+          aml_status: amlStatus,
+          bio_id_stored: parseBoolCsv(r.bio_id_stored),
+          bio_id_provider_or_ref: r.bio_id_provider_or_ref?.trim() || null,
+          notes: r.notes?.trim() || null,
+          onboarding_checklist: DEFAULT_ONBOARDING_CHECKLIST,
+          is_active: true,
+        };
+      });
 
     if (!payloads.length) { showToast('No valid rows found in CSV'); return; }
 
     const { data, error } = await supabase.from('clients').insert(payloads).select();
     if (error) { showToast(`Import failed: ${error.message}`); return; }
 
-    const mapped = data.map((d) => mapClientFromDb(d, clientExtras));
+    const mapped = data.map(mapClientFromDb);
     setClients((prev) => [...mapped, ...prev]);
     showToast(`Imported ${mapped.length} client${mapped.length === 1 ? '' : 's'} to Supabase`);
   };
@@ -1225,6 +1342,7 @@ export default function App() {
           reviewer_id: form.reviewerId || 'u2',
           checklist: initChecklist,
           activity_log: initLog,
+          prior_period_note: form.prior_period_note || null,
         },
       ])
       .select()
@@ -1258,6 +1376,10 @@ export default function App() {
     if (patch.reviewerId !== undefined) dbPatch.reviewer_id = patch.reviewerId;
     if (patch.checklist !== undefined) dbPatch.checklist = patch.checklist;
     if (patch.activityLog !== undefined) dbPatch.activity_log = patch.activityLog;
+    if (patch.missing_items !== undefined) dbPatch.missing_items = patch.missing_items;
+    if (patch.budgeted_hours !== undefined) dbPatch.budgeted_hours = patch.budgeted_hours === '' ? null : Number(patch.budgeted_hours);
+    if (patch.logged_hours !== undefined) dbPatch.logged_hours = patch.logged_hours === '' ? null : Number(patch.logged_hours);
+    if (patch.prior_period_note !== undefined) dbPatch.prior_period_note = patch.prior_period_note || null;
 
     if (Object.keys(dbPatch).length > 0) {
       const { error } = await supabase.from('jobs').update(dbPatch).eq('id', jobId);
@@ -1301,9 +1423,10 @@ export default function App() {
           j.id !== target.id
       );
 
-      if (!alreadyExists && next.statutory_deadline) {
+      if (!alreadyExists && next.statutory_deadline && client?.isActive !== false) {
         const created = await handleCreateJob({
           ...next,
+          prior_period_note: target.prior_period_note || '',
           silent: true,
           autoCreatedNote: `Auto-created from filed job (${target.periodLabel}).`,
         });
@@ -1342,9 +1465,10 @@ export default function App() {
       title: `Delete ${getServiceObj(job.serviceType).short} job?`,
       message: `Remove "${job.periodLabel}" for ${clientName} from Supabase?`,
       onConfirm: async () => {
-        const { error } = await supabase.from('jobs').delete().eq('id', job.id);
+        const nowIso = new Date().toISOString();
+        const { error } = await supabase.from('jobs').update({ deleted_at: nowIso }).eq('id', job.id);
         if (error) { showToast(`Delete failed: ${error.message}`); setConfirmDelete(null); return; }
-        setJobs((prev) => prev.filter((j) => j.id !== job.id));
+        setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, deleted_at: nowIso } : j)));
         if (selectedJobId === job.id) setSelectedJobId(null);
         setConfirmDelete(null);
         showToast('Job deleted');
@@ -1448,6 +1572,7 @@ export default function App() {
       fee: data.fee ? Number(data.fee) : null,
       fee_billed: Boolean(data.feeBilled),
       filed_at: data.status === 'filed' ? (data.filedAt || TODAY) : null,
+      qualifying_income: data.qualifyingIncome === '' || data.qualifyingIncome === undefined ? null : Number(data.qualifyingIncome),
       notes: data.notes || null,
     };
 
@@ -1522,9 +1647,10 @@ export default function App() {
       title: `Remove ${rec.fullName} (${rec.taxYear})?`,
       message: 'This will remove this Self Assessment return from Supabase.',
       onConfirm: async () => {
-        const { error } = await supabase.from('self_assessments').delete().eq('id', rec.id);
+        const nowIso = new Date().toISOString();
+        const { error } = await supabase.from('self_assessments').update({ deleted_at: nowIso }).eq('id', rec.id);
         if (error) { showToast(`Delete failed: ${error.message}`); setConfirmDelete(null); return; }
-        setSaRecords((prev) => prev.filter((r) => r.id !== rec.id));
+        setSaRecords((prev) => prev.map((r) => (r.id === rec.id ? { ...r, deleted_at: nowIso } : r)));
         setConfirmDelete(null);
         showToast(`Removed ${rec.fullName}`);
       },
@@ -1638,9 +1764,10 @@ export default function App() {
       title: `Delete Draft ${inv.invoice_ref}?`,
       message: `This will permanently delete the draft invoice for ${formatGBP(inv.amount_gross)}.`,
       onConfirm: async () => {
-        const { error } = await supabase.from('invoices').delete().eq('id', inv.id);
+        const nowIso = new Date().toISOString();
+        const { error } = await supabase.from('invoices').update({ deleted_at: nowIso }).eq('id', inv.id);
         if (error) { showToast(`Delete failed: ${error.message}`); setConfirmDelete(null); return; }
-        setInvoices((prev) => prev.filter((i) => i.id !== inv.id));
+        setInvoices((prev) => prev.map((i) => (i.id === inv.id ? { ...i, deleted_at: nowIso } : i)));
         setConfirmDelete(null);
         showToast(`Deleted ${inv.invoice_ref}`);
       },
@@ -1648,6 +1775,92 @@ export default function App() {
   };
 
   // --- CSV Exports ---
+  const handleExportFullBackupJson = () => {
+    const backup = {
+      exported_at: new Date().toISOString(),
+      version: 'practicepulse-v4',
+      clients,
+      jobs,
+      invoices,
+      self_assessments: saRecords,
+      practice_settings: { templates, firm_settings: firmSettings },
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `practicepulse-backup-${TODAY}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Downloaded full JSON backup (all 5 tables)');
+  };
+
+  const handleRestoreSoftDeleted = async (table, id) => {
+    const { error } = await supabase.from(table).update({ deleted_at: null }).eq('id', id);
+    if (error) { showToast(`Restore failed: ${error.message}`); return; }
+    if (table === 'clients') setClients((prev) => prev.map((c) => (c.id === id ? { ...c, deleted_at: null } : c)));
+    if (table === 'jobs') setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, deleted_at: null } : j)));
+    if (table === 'invoices') setInvoices((prev) => prev.map((i) => (i.id === id ? { ...i, deleted_at: null } : i)));
+    if (table === 'self_assessments') setSaRecords((prev) => prev.map((r) => (r.id === id ? { ...r, deleted_at: null } : r)));
+    showToast('Record restored');
+  };
+
+  const handlePermanentDelete = async (table, id) => {
+    const { error } = await supabase.from(table).delete().eq('id', id);
+    if (error) { showToast(`Permanent delete failed: ${error.message}`); return; }
+    if (table === 'clients') setClients((prev) => prev.filter((c) => c.id !== id));
+    if (table === 'jobs') setJobs((prev) => prev.filter((j) => j.id !== id));
+    if (table === 'invoices') setInvoices((prev) => prev.filter((i) => i.id !== id));
+    if (table === 'self_assessments') setSaRecords((prev) => prev.filter((r) => r.id !== id));
+    showToast('Permanently deleted');
+  };
+
+  const handleBulkUpdateJobs = async (jobIds, patch) => {
+    const dbPatch = {};
+    if (patch.status !== undefined) dbPatch.status = patch.status;
+    if (patch.assigneeId !== undefined) dbPatch.assignee_id = patch.assigneeId;
+    if (Object.keys(dbPatch).length > 0) {
+      const { error } = await supabase.from('jobs').update(dbPatch).in('id', jobIds);
+      if (error) { showToast(`Bulk update failed: ${error.message}`); return; }
+    }
+    const idSet = new Set(jobIds);
+    setJobs((prev) => prev.map((j) => (idSet.has(j.id) ? { ...j, ...patch } : j)));
+    showToast(`Updated ${jobIds.length} job${jobIds.length === 1 ? '' : 's'}`);
+  };
+
+  const handleGenerateMtdQuarters = async (saPerson) => {
+    const startYear = 2026;
+    const quarters = [
+      { start: `${startYear}-04-06`, end: `${startYear}-07-05`, due: `${startYear}-08-07`, label: `MTD Q1 ${startYear}/${String(startYear + 1).slice(-2)}` },
+      { start: `${startYear}-07-06`, end: `${startYear}-10-05`, due: `${startYear}-11-07`, label: `MTD Q2 ${startYear}/${String(startYear + 1).slice(-2)}` },
+      { start: `${startYear}-10-06`, end: `${startYear + 1}-01-05`, due: `${startYear + 1}-02-07`, label: `MTD Q3 ${startYear}/${String(startYear + 1).slice(-2)}` },
+      { start: `${startYear + 1}-01-06`, end: `${startYear + 1}-04-05`, due: `${startYear + 1}-05-07`, label: `MTD Q4 ${startYear}/${String(startYear + 1).slice(-2)}` },
+    ];
+    let targetClientId = saPerson.linkedClientId;
+    if (!targetClientId) {
+      showToast('Link this person to a client first to generate MTD quarterly jobs');
+      return;
+    }
+    let created = 0;
+    for (const q of quarters) {
+      const exists = visibleJobs.some((j) => j.clientId === targetClientId && j.serviceType === 'mtd' && j.statutory_deadline === q.due);
+      if (!exists) {
+        const res = await handleCreateJob({
+          clientId: targetClientId,
+          serviceType: 'mtd',
+          period_start: q.start,
+          period_end: q.end,
+          periodLabel: q.label,
+          statutory_deadline: q.due,
+          status: 'not_started',
+          silent: true,
+        });
+        if (res) created++;
+      }
+    }
+    showToast(created > 0 ? `Generated ${created} MTD quarterly jobs` : 'All 4 MTD quarters already exist');
+  };
+
   const handleExportClientsCsv = () => {
     const rows = clients.map((c) => [
       c.name, c.entityType, c.companyNumber === '—' ? '' : c.companyNumber, c.utr === '—' ? '' : c.utr,
@@ -1839,9 +2052,9 @@ export default function App() {
             <>
               {activeNav === 'dashboard' && (
                 <DashboardView
-                  jobs={jobs.filter((j) => activeClientIds.has(j.clientId))}
-                  clients={clients.filter((c) => c.isActive !== false)}
-                  invoices={invoices}
+                  jobs={visibleJobs.filter((j) => activeClientIds.has(j.clientId))}
+                  clients={visibleClients.filter((c) => c.isActive !== false)}
+                  invoices={visibleInvoices}
                   kpis={kpis}
                   currentUser={currentUser}
                   onSelectJob={setSelectedJobId}
@@ -1857,8 +2070,8 @@ export default function App() {
 
               {activeNav === 'matrix' && (
                 <DeadlineMatrixView
-                  jobs={jobs}
-                  clients={clients.filter((c) => c.isActive !== false)}
+                  jobs={visibleJobs}
+                  clients={visibleClients.filter((c) => c.isActive !== false)}
                   filters={matrixFilters}
                   setFilters={setMatrixFilters}
                   onSelectJob={setSelectedJobId}
@@ -1869,9 +2082,11 @@ export default function App() {
 
               {activeNav === 'jobs' && (
                 <JobBoardView
-                  jobs={jobs}
-                  clients={clients}
+                  jobs={visibleJobs}
+                  clients={visibleClients}
                   viewMode={jobBoardView}
+                  onBulkUpdateJobs={handleBulkUpdateJobs}
+                  showToast={showToast}
                   setViewMode={setJobBoardView}
                   filters={jobFilters}
                   setFilters={setJobFilters}
@@ -1919,9 +2134,9 @@ export default function App() {
                   />
                 ) : (
                   <ClientsDirectoryView
-                    clients={clients}
-                    jobs={jobs}
-                    invoices={invoices}
+                    clients={visibleClients}
+                    jobs={visibleJobs}
+                    invoices={visibleInvoices}
                     search={clientSearch}
                     setSearch={setClientSearch}
                     entityFilter={clientEntityFilter}
@@ -1938,8 +2153,9 @@ export default function App() {
 
               {activeNav === 'sa' && (
                 <SelfAssessmentView
-                  records={saRecords}
-                  clients={clients}
+                  records={visibleSaRecords}
+                  clients={visibleClients}
+                  onGenerateMtdQuarters={handleGenerateMtdQuarters}
                   filters={saFilters}
                   setFilters={setSaFilters}
                   onOpenNew={() => setSaModalState({ mode: 'create', preset: {} })}
@@ -1953,8 +2169,8 @@ export default function App() {
 
               {activeNav === 'billing' && (
                 <BillingView
-                  invoices={invoices}
-                  clients={clients}
+                  invoices={visibleInvoices}
+                  clients={visibleClients}
                   filters={billingFilters}
                   setFilters={setBillingFilters}
                   onPreviewInvoice={setPreviewInvoice}
@@ -1982,6 +2198,14 @@ export default function App() {
                   onImportClients={handleImportClients}
                   onExportCsv={handleExportClientsCsv}
                   showToast={showToast}
+                  saveSettingToDb={saveSettingToDb}
+                  onExportFullBackupJson={handleExportFullBackupJson}
+                  deletedClients={clients.filter((c) => c.deleted_at)}
+                  deletedJobs={jobs.filter((j) => j.deleted_at)}
+                  deletedInvoices={invoices.filter((i) => i.deleted_at)}
+                  deletedSa={saRecords.filter((r) => r.deleted_at)}
+                  onRestoreSoftDeleted={handleRestoreSoftDeleted}
+                  onPermanentDelete={handlePermanentDelete}
                 />
               )}
             </>
@@ -2005,6 +2229,7 @@ export default function App() {
           onAddNote={(txt) => handleAddNote(selectedJob.id, txt)}
           onOpenClient={() => { setSelectedClientId(selectedJob.clientId); setFocusAmlOnClient(false); setSelectedJobId(null); setActiveNav('clients'); }}
           onRaiseFee={() => setInvoiceModalState({ mode: 'create', preset: { client_id: selectedJob.clientId, job_id: selectedJob.id, description: `${getServiceObj(selectedJob.serviceType).short} — ${selectedJob.periodLabel}` } })}
+          firmSettings={firmSettings}
           showToast={showToast}
         />
       )}
@@ -2114,7 +2339,7 @@ export default function App() {
 // ============================================================
 // SELF ASSESSMENT (SA100) SECTION
 // ============================================================
-function SelfAssessmentView({ records, clients, filters, setFilters, onOpenNew, onEdit, onStatusChange, onDelete, onExportCsv, onSelectClient }) {
+function SelfAssessmentView({ records, clients, filters, setFilters, onOpenNew, onEdit, onStatusChange, onDelete, onExportCsv, onSelectClient, onGenerateMtdQuarters }) {
   const taxYears = useMemo(() => {
     const s = new Set(['2024/25', '2025/26', '2026/27']);
     records.forEach((r) => r.taxYear && s.add(r.taxYear));
@@ -2242,12 +2467,14 @@ function SelfAssessmentView({ records, clients, filters, setFilters, onOpenNew, 
                       <td className="px-3 py-3">
                         <div className="flex flex-wrap gap-1">
                           {rec.mtdItsa && <span className="rounded bg-teal-50 border border-teal-200 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700">MTD ITSA</span>}
+                          {(() => { const w = getMtdWave(rec.qualifyingIncome); return w ? <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${w.className}`}>{w.label}</span> : null; })()}
                           {rec.poaDue && <span className="rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">POA 31 Jul{rec.poaAmount ? ` ${formatGBP(rec.poaAmount)}` : ''}</span>}
                           {rec.feeBilled && <span className="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">Billed</span>}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1.5">
+                          {(rec.mtdItsa || Number(rec.qualifyingIncome) >= 20000) && rec.linkedClientId && <button onClick={() => onGenerateMtdQuarters(rec)} className="rounded-md border border-teal-200 bg-teal-50 px-2 py-1 text-[10px] font-semibold text-teal-700 hover:bg-teal-100" title="Auto-generate 4 MTD quarterly jobs">+ MTD Qs</button>}
                           <button onClick={() => onEdit(rec)} className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-indigo-600"><Edit3 className="h-3.5 w-3.5" /></button>
                           <button onClick={() => onDelete(rec)} className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
                         </div>
@@ -2283,6 +2510,7 @@ function SaRecordModal({ clients, mode, preset, record, onClose, onSave }) {
     poaAmount: isEdit ? record.poaAmount || '' : '',
     fee: isEdit ? record.fee || '' : '',
     feeBilled: isEdit ? Boolean(record.feeBilled) : false,
+    qualifyingIncome: isEdit ? record.qualifyingIncome ?? '' : '',
     notes: isEdit ? record.notes || '' : '',
   });
 
@@ -2349,6 +2577,10 @@ function SaRecordModal({ clients, mode, preset, record, onClose, onSave }) {
             <select value={form.status} onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
               {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
             </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-slate-600">Qualifying Income (£ MTD)</label>
+            <input type="number" step="1" placeholder="e.g. 35000" value={form.qualifyingIncome} onChange={(e) => setForm((f) => ({ ...f, qualifyingIncome: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" />
           </div>
           <div>
             <label className="mb-1 block font-semibold text-slate-600">SA100 Fee (£)</label>
@@ -2866,10 +3098,13 @@ function DeadlineMatrixView({ jobs, clients, filters, setFilters, onSelectJob, o
 // ============================================================
 // 3. JOB BOARD (LIST + KANBAN)
 // ============================================================
-function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilters, onSelectJob, onStatusChange, onDeleteJob, onExportCsv, onOpenNewJob }) {
+function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilters, onSelectJob, onStatusChange, onDeleteJob, onExportCsv, onOpenNewJob, onBulkUpdateJobs, showToast }) {
   const [sortBy, setSortBy] = useState('deadline');
   const [sortDir, setSortDir] = useState('asc');
   const [hideFiled, setHideFiled] = useState(false);
+  const [includeArchivedClients, setIncludeArchivedClients] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkAssignee, setBulkAssignee] = useState('u1');
 
   const toggleSort = (col) => {
     if (sortBy === col) {
@@ -2888,6 +3123,7 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
   const filteredJobs = useMemo(() => {
     const list = jobs.filter((j) => {
       const client = clients.find((c) => c.id === j.clientId);
+      if (!includeArchivedClients && client?.isActive === false) return false;
       if (hideFiled && j.status === 'filed') return false;
       if (filters.search && !client?.name.toLowerCase().includes(filters.search.toLowerCase()) && !j.periodLabel.toLowerCase().includes(filters.search.toLowerCase())) return false;
       if (filters.service !== 'all' && j.serviceType !== filters.service) return false;
@@ -2936,6 +3172,9 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
           <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700">
             <input type="checkbox" checked={hideFiled} onChange={(e) => setHideFiled(e.target.checked)} className="rounded border-slate-300 text-indigo-600" /> Hide Filed
           </label>
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700">
+            <input type="checkbox" checked={includeArchivedClients} onChange={(e) => setIncludeArchivedClients(e.target.checked)} className="rounded border-slate-300 text-indigo-600" /> Archived clients
+          </label>
         </div>
         <div className="flex items-center gap-2">
           <button onClick={() => onExportCsv(filteredJobs)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><Download className="h-3.5 w-3.5" /> Export</button>
@@ -2947,6 +3186,28 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
         </div>
       </div>
 
+      {selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs">
+          <span className="font-semibold text-indigo-900">{selectedIds.length} job{selectedIds.length === 1 ? '' : 's'} selected</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={bulkAssignee} onChange={(e) => setBulkAssignee(e.target.value)} className="rounded border border-indigo-200 bg-white px-2 py-1 text-xs">
+              {TEAM_MEMBERS.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+            <button onClick={() => { onBulkUpdateJobs(selectedIds, { assigneeId: bulkAssignee }); setSelectedIds([]); }} className="rounded bg-indigo-600 px-2.5 py-1 font-semibold text-white">Reassign</button>
+            <button onClick={() => { onBulkUpdateJobs(selectedIds, { status: 'chase_client' }); setSelectedIds([]); }} className="rounded border border-orange-300 bg-white px-2.5 py-1 font-semibold text-orange-700">Mark Chase Client</button>
+            <button onClick={() => { onBulkUpdateJobs(selectedIds, { status: 'in_progress' }); setSelectedIds([]); }} className="rounded border border-indigo-300 bg-white px-2.5 py-1 font-semibold text-indigo-700">Mark In Progress</button>
+            <button onClick={() => {
+              const emails = Array.from(new Set(selectedIds.map((id) => { const j = jobs.find((x) => x.id === id); return clients.find((c) => c.id === j?.clientId)?.contactEmail; }).filter((e) => e && e !== '—')));
+              if (!emails.length) { showToast('No valid emails found'); return; }
+              try { navigator.clipboard.writeText(emails.join('; ')); } catch {}
+              window.location.href = `mailto:?bcc=${encodeURIComponent(emails.join(','))}`;
+              showToast(`Copied ${emails.length} BCC email${emails.length === 1 ? '' : 's'}`);
+            }} className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700">Email BCC ({selectedIds.length})</button>
+            <button onClick={() => setSelectedIds([])} className="text-slate-500 hover:text-slate-800 px-1">Clear</button>
+          </div>
+        </div>
+      )}
+
       {filteredJobs.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
           <EmptyState title="No jobs match your filters" description="Create a new job, sync a client with Companies House, or adjust your filters." onClear={jobs.length ? () => setFilters({ search: '', service: 'all', assignee: 'all', status: 'all', overdueOnly: false }) : undefined} />
@@ -2957,6 +3218,7 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
+                  <th className="w-8 px-3 py-3"><input type="checkbox" checked={filteredJobs.length > 0 && selectedIds.length === filteredJobs.length} onChange={(e) => setSelectedIds(e.target.checked ? filteredJobs.map((j) => j.id) : [])} /></th>
                   <th className="px-4 py-3 cursor-pointer hover:text-slate-800 select-none" onClick={() => toggleSort('client')}>Client / Period Covered {sortArrow('client')}</th>
                   <th className="px-3 py-3">Service</th>
                   <th className="px-3 py-3 cursor-pointer hover:text-slate-800 select-none" onClick={() => toggleSort('status')}>Status {sortArrow('status')}</th>
@@ -2974,8 +3236,10 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
                   const covered = formatPeriodCovered(job.period_start, job.period_end);
                   return (
                     <tr key={job.id} onClick={() => onSelectJob(job.id)} className="cursor-pointer hover:bg-slate-50">
+                      <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={selectedIds.includes(job.id)} onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, job.id] : prev.filter((id) => id !== job.id))} /></td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                          {client?.client_ref && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-500">{client.client_ref}</span>}
                           {client?.name || 'Unknown client'}
                           {isSnoozed(job) && <span className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500"><BellOff className="h-2.5 w-2.5" /> Snoozed {formatDateShort(job.next_follow_up_date)}</span>}
                         </div>
@@ -3103,7 +3367,7 @@ function ClientsDirectoryView({ clients, jobs, invoices, search, setSearch, enti
                   return (
                     <tr key={client.id} onClick={() => onSelectClient(client.id)} className={`cursor-pointer hover:bg-slate-50 ${client.isActive === false ? 'opacity-60 bg-slate-50/50' : ''}`}>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2 font-semibold text-slate-900">{client.name}{client.isActive === false && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">Archived</span>}</div>
+                        <div className="flex items-center gap-2 font-semibold text-slate-900">{client.client_ref && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-500">{client.client_ref}</span>}{client.name}{client.isActive === false && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">Archived</span>}</div>
                         <div className="text-[11px] text-slate-500">{client.contactName} • YE {client.yearEnd}</div>
                       </td>
                       <td className="px-3 py-3">
@@ -3463,6 +3727,33 @@ function ClientDetailView({
         <div className="mt-4 text-xs"><label className="mb-1 block font-semibold text-slate-600">AML Compliance Notes</label><textarea rows={2} value={amlForm.aml_notes} onChange={(e) => setAmlForm((f) => ({ ...f, aml_notes: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5" /></div>
       </div>
 
+      {/* Onboarding Checklist Card */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Client Onboarding Checklist</h3>
+            <p className="text-[11px] text-slate-500">Day-one steps for new clients ({(client.onboarding_checklist || DEFAULT_ONBOARDING_CHECKLIST).filter((t) => t.done).length}/{(client.onboarding_checklist || DEFAULT_ONBOARDING_CHECKLIST).length} done)</p>
+          </div>
+          {client.client_ref && <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-mono font-semibold text-slate-700">Ref: {client.client_ref}</span>}
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+          {(client.onboarding_checklist || DEFAULT_ONBOARDING_CHECKLIST).map((item) => (
+            <label key={item.id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 ${item.done ? 'border-emerald-200 bg-emerald-50/50 text-slate-400 line-through' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+              <input
+                type="checkbox"
+                checked={Boolean(item.done)}
+                onChange={() => {
+                  const list = (client.onboarding_checklist || DEFAULT_ONBOARDING_CHECKLIST).map((x) => (x.id === item.id ? { ...x, done: !x.done } : x));
+                  onUpdateClient({ onboarding_checklist: list }, 'Onboarding updated');
+                }}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              <span>{item.label}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
       {/* Pinned Note */}
       <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
         <div className="flex items-center justify-between mb-2">
@@ -3788,7 +4079,7 @@ function InvoiceModal({ clients, jobs, mode, preset, invoice, defaultPaymentTerm
 // ============================================================
 // 6. SETTINGS VIEW
 // ============================================================
-function SettingsView({ tab, setTab, templates, setTemplates, firmSettings, setFirmSettings, clients, onImportClients, onExportCsv, showToast }) {
+function SettingsView({ tab, setTab, templates, setTemplates, firmSettings, setFirmSettings, clients, onImportClients, onExportCsv, showToast, saveSettingToDb, onExportFullBackupJson, deletedClients, deletedJobs, deletedInvoices, deletedSa, onRestoreSoftDeleted, onPermanentDelete }) {
   const [step, setStep] = useState(1);
   const [csvText, setCsvText] = useState('');
   const [parsedRows, setParsedRows] = useState([]);
@@ -3822,6 +4113,8 @@ function SettingsView({ tab, setTab, templates, setTemplates, firmSettings, setF
         <button onClick={() => setTab('general')} className={`rounded-lg px-4 py-2 text-xs font-semibold ${tab === 'general' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}>Team & Templates</button>
         <button onClick={() => setTab('invoice')} className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold ${tab === 'invoice' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}><FileText className="h-3.5 w-3.5" /> Firm Invoice Settings</button>
         <button onClick={() => setTab('csv')} className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold ${tab === 'csv' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}><FileSpreadsheet className="h-3.5 w-3.5" /> CSV Import & Export</button>
+        <button onClick={() => setTab('backups')} className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold ${tab === 'backups' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}><Download className="h-3.5 w-3.5" /> Backups</button>
+        <button onClick={() => setTab('deleted')} className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold ${tab === 'deleted' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}><Trash2 className="h-3.5 w-3.5" /> Recently Deleted ({deletedClients.length + deletedJobs.length + deletedInvoices.length + deletedSa.length})</button>
       </div>
 
       {tab === 'general' && (
@@ -3837,7 +4130,7 @@ function SettingsView({ tab, setTab, templates, setTemplates, firmSettings, setF
               <div key={tmpl.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 mb-3">
                   <div className="flex items-center gap-2"><ServiceBadge serviceId={tmpl.id} /><h3 className="text-sm font-bold text-slate-900">{tmpl.name}</h3></div>
-                  <div className="flex items-center gap-2 text-xs"><span className="text-slate-500">Chase Lead:</span><input type="number" value={tmpl.chaseLeadDays} onChange={(e) => { setTemplates((prev) => prev.map((t) => (t.id === tmpl.id ? { ...t, chaseLeadDays: Number(e.target.value) || 0 } : t))); showToast('Updated chase lead days'); }} className="w-16 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-center font-semibold tabular-nums" /><span className="text-slate-500">days</span></div>
+                  <div className="flex items-center gap-2 text-xs"><span className="text-slate-500">Chase Lead:</span><input type="number" value={tmpl.chaseLeadDays} onChange={(e) => { const next = templates.map((t) => (t.id === tmpl.id ? { ...t, chaseLeadDays: Number(e.target.value) || 0 } : t)); setTemplates(next); saveSettingToDb('templates', next); showToast('Saved chase lead days to Supabase'); }} className="w-16 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-center font-semibold tabular-nums" /><span className="text-slate-500">days</span></div>
                 </div>
                 <ul className="space-y-1 text-xs text-slate-600">{tmpl.checklist.map((s, i) => <li key={i}>{i + 1}. {s}</li>)}</ul>
               </div>
@@ -3900,6 +4193,47 @@ function SettingsView({ tab, setTab, templates, setTemplates, firmSettings, setF
           )}
         </div>
       )}
+
+      {tab === 'backups' && (
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4 text-xs">
+          <h2 className="text-base font-bold text-slate-900">Off-Site Full Backup (JSON)</h2>
+          <p className="text-slate-600">Downloads all 5 Supabase tables (clients, jobs, invoices, self assessments, and practice settings) into one timestamped JSON file you can store in encrypted Google Drive or OneDrive.</p>
+          <button onClick={onExportFullBackupJson} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700">
+            <Download className="h-4 w-4" /> Export Full Backup (JSON)
+          </button>
+        </div>
+      )}
+
+      {tab === 'deleted' && (
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4 text-xs">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Recently Deleted (30-Day Retention)</h2>
+            <p className="text-slate-500">Soft-deleted records are hidden from daily views and can be restored anytime.</p>
+          </div>
+          {[
+            { label: 'Clients', table: 'clients', rows: deletedClients, nameOf: (r) => r.name },
+            { label: 'Jobs', table: 'jobs', rows: deletedJobs, nameOf: (r) => `${r.periodLabel} (${getServiceObj(r.serviceType).short})` },
+            { label: 'Invoices', table: 'invoices', rows: deletedInvoices, nameOf: (r) => `${r.invoice_ref} (${formatGBP(r.amount_gross)})` },
+            { label: 'Self Assessment', table: 'self_assessments', rows: deletedSa, nameOf: (r) => `${r.fullName} (${r.taxYear})` },
+          ].map((group) => (
+            <div key={group.table} className="space-y-2">
+              <div className="font-bold uppercase tracking-wider text-[10px] text-slate-400">{group.label} ({group.rows.length})</div>
+              {group.rows.length === 0 ? <div className="text-slate-400 py-1">None</div> : group.rows.map((row) => (
+                <div key={row.id} className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                  <div>
+                    <span className="font-semibold text-slate-800">{group.nameOf(row)}</span>
+                    <span className="ml-2 text-[10px] text-slate-500">~{daysLeftForSoftDelete(row.deleted_at)}d left</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => onRestoreSoftDeleted(group.table, row.id)} className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">Restore</button>
+                    <button onClick={() => onPermanentDelete(group.table, row.id)} className="rounded border border-rose-200 bg-white px-2.5 py-1 font-semibold text-rose-600">Delete Permanently</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -3907,19 +4241,23 @@ function SettingsView({ tab, setTab, templates, setTemplates, firmSettings, setF
 // ============================================================
 // JOB SLIDE-OVER DRAWER
 // ============================================================
-function JobDrawer({ job, client, linkedInvoice, onClose, onStatusChange, onUpdateJob, onDeleteJob, onToggleChecklist, onAddChecklistItem, onLogChase, onAddNote, onOpenClient, onRaiseFee, showToast }) {
+function JobDrawer({ job, client, linkedInvoice, onClose, onStatusChange, onUpdateJob, onDeleteJob, onToggleChecklist, onAddChecklistItem, onLogChase, onAddNote, onOpenClient, onRaiseFee, firmSettings, showToast }) {
   const [noteInput, setNoteInput] = useState('');
   const [customTaskInput, setCustomTaskInput] = useState('');
   const [overrideOpen, setOverrideOpen] = useState(job.is_deadline_overridden);
   const [overrideDate, setOverrideDate] = useState(job.statutory_deadline);
   const [overrideReason, setOverrideReason] = useState(job.override_reason || '');
   const [snoozeDate, setSnoozeDate] = useState(job.next_follow_up_date || '');
+  const [selectedEmailTemplate, setSelectedEmailTemplate] = useState('records_request');
+  const [missingInput, setMissingInput] = useState('');
+  const [priorNoteDraft, setPriorNoteDraft] = useState(job.prior_period_note || '');
 
   useEffect(() => {
     setOverrideOpen(job.is_deadline_overridden);
     setOverrideDate(job.statutory_deadline);
     setOverrideReason(job.override_reason || '');
     setSnoozeDate(job.next_follow_up_date || '');
+    setPriorNoteDraft(job.prior_period_note || '');
   }, [job.id, job.next_follow_up_date, job.statutory_deadline, job.is_deadline_overridden, job.override_reason]);
 
   const overdue = isOverdue(job);
@@ -3945,9 +4283,64 @@ function JobDrawer({ job, client, linkedInvoice, onClose, onStatusChange, onUpda
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          <div className="grid grid-cols-2 gap-2">
-            <button onClick={onLogChase} className="flex items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700"><PhoneCall className="h-3.5 w-3.5" /> Log Chase Today</button>
-            <button onClick={() => { const blurb = `Hi ${client?.contactName?.split(' ')[0] || 'there'},\n\nReminder regarding your ${getServiceObj(job.serviceType).label} (${job.periodLabel}) for ${client?.name}. Statutory deadline: ${formatDateShort(job.statutory_deadline)}.\n\nThanks!`; try { navigator.clipboard.writeText(blurb); } catch {} showToast('Copied chase summary'); }} className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700"><ClipboardCopy className="h-3.5 w-3.5" /> Copy Chase Summary</button>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <button onClick={onLogChase} className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-700"><PhoneCall className="h-3.5 w-3.5" /> Log Chase Today</button>
+              <select value={selectedEmailTemplate} onChange={(e) => setSelectedEmailTemplate(e.target.value)} className="flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium">
+                {EMAIL_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => {
+                const tmpl = EMAIL_TEMPLATES.find((t) => t.id === selectedEmailTemplate) || EMAIL_TEMPLATES[0];
+                try { navigator.clipboard.writeText(tmpl.body(client, job, firmSettings)); } catch {}
+                showToast(`Copied "${tmpl.label}" template`);
+              }} className="flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"><ClipboardCopy className="h-3.5 w-3.5" /> Copy Email</button>
+              <button onClick={() => {
+                const tmpl = EMAIL_TEMPLATES.find((t) => t.id === selectedEmailTemplate) || EMAIL_TEMPLATES[0];
+                const to = client?.contactEmail && client.contactEmail !== '—' ? client.contactEmail : '';
+                window.location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(tmpl.subject(client, job))}&body=${encodeURIComponent(tmpl.body(client, job, firmSettings))}`;
+              }} className="flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 font-semibold text-white hover:bg-slate-800"><Mail className="h-3.5 w-3.5" /> Open in Mail</button>
+            </div>
+          </div>
+
+          {/* Missing from Client */}
+          <div className="rounded-xl border border-orange-200 bg-orange-50/50 p-3 space-y-2 text-xs">
+            <div className="font-bold text-orange-900">Missing from Client ({(job.missing_items || []).length})</div>
+            {(job.missing_items || []).length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {job.missing_items.map((item, idx) => (
+                  <span key={`${item}-${idx}`} className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-orange-800">
+                    {item}
+                    <button onClick={() => onUpdateJob({ missing_items: job.missing_items.filter((_, i) => i !== idx) })} className="text-orange-400 hover:text-rose-600"><X className="h-3 w-3" /></button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <input value={missingInput} onChange={(e) => setMissingInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && missingInput.trim()) { onUpdateJob({ missing_items: [...(job.missing_items || []), missingInput.trim()] }); setMissingInput(''); } }} placeholder="e.g. May bank statement..." className="flex-1 rounded border border-orange-200 bg-white px-2.5 py-1 text-[11px]" />
+              <button onClick={() => { if (missingInput.trim()) { onUpdateJob({ missing_items: [...(job.missing_items || []), missingInput.trim()] }); setMissingInput(''); } }} className="rounded bg-orange-600 px-2.5 py-1 font-semibold text-white">+ Add</button>
+            </div>
+          </div>
+
+          {/* Time Estimate vs Actual & Prior Period Note */}
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <label className="mb-1 block text-[10px] font-bold uppercase text-slate-400">Budgeted Hours</label>
+              <input type="number" step="0.25" value={job.budgeted_hours ?? ''} onChange={(e) => onUpdateJob({ budgeted_hours: e.target.value })} placeholder="e.g. 4.0" className="w-full rounded border border-slate-200 bg-white px-2 py-1 tabular-nums" />
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <label className="mb-1 block text-[10px] font-bold uppercase text-slate-400">Logged Hours</label>
+              <input type="number" step="0.25" value={job.logged_hours ?? ''} onChange={(e) => onUpdateJob({ logged_hours: e.target.value })} placeholder="e.g. 3.5" className="w-full rounded border border-slate-200 bg-white px-2 py-1 tabular-nums" />
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 space-y-1.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-amber-900">Prior Period / Watch-out Note</span>
+              <button onClick={() => { onUpdateJob({ prior_period_note: priorNoteDraft }); showToast('Watch-out note saved (carries forward)'); }} className="rounded bg-amber-600 px-2 py-0.5 text-[10px] font-semibold text-white">Save</button>
+            </div>
+            <textarea rows={2} value={priorNoteDraft} onChange={(e) => setPriorNoteDraft(e.target.value)} placeholder="e.g. Check HP schedule on van bought in Q2..." className="w-full rounded border border-amber-200 bg-white p-2 text-[11px]" />
           </div>
 
           <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-[11px] text-indigo-800 flex items-center gap-2">
