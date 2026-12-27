@@ -380,11 +380,50 @@ const calcCompaniesHouseAccountsDeadline = (periodEndIso) => {
 // CS01: 14 days after made_up_to
 const calcCs01Deadline = (madeUpToIso) => addDaysIso(madeUpToIso, 14);
 
-// MTD Quarterly Update: 7th of the month after quarter end (1 month + ~5-7 days)
+// MTD Quarterly Update: 1 month + 7 days after period end
+// - For 5th-of-month tax quarters (e.g. 5 Jul -> 7 Aug): month + 1, day 7
+// - For month-end quarters (e.g. 30 Jun -> 7 Aug, 31 Mar -> 7 May): month + 2, day 7
 const calcMtdDeadline = (periodEndIso) => {
   if (!periodEndIso) return '';
   const end = parseIso(periodEndIso);
-  return toIso(new Date(end.getFullYear(), end.getMonth() + 1, 7));
+  const monthOffset = end.getDate() <= 7 ? 1 : 2;
+  return toIso(new Date(end.getFullYear(), end.getMonth() + monthOffset, 7));
+};
+
+const toTitleCase = (str) =>
+  String(str || '')
+    .toLowerCase()
+    .replace(/([a-z])/g, (m) => m.toUpperCase());
+
+// Convert Companies House "LASTNAME, Firstname Middle" -> "Firstname Middle Lastname"
+const formatOfficerName = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.includes(',')) {
+    const [last, ...rest] = s.split(',');
+    const first = rest.join(' ').trim();
+    return `${toTitleCase(first)} ${toTitleCase(last.trim())}`.trim();
+  }
+  return toTitleCase(s);
+};
+
+// Capitalise officer role (e.g. "director" -> "Director", "corporate-director" -> "Corporate Director")
+const formatOfficerRole = (role) => {
+  const cleaned = String(role || 'director').replace(/[-_]+/g, ' ').trim();
+  return toTitleCase(cleaned) || 'Director';
+};
+
+// Keep only active (non-resigned) officers and format name + role
+const filterActiveOfficers = (list) => {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((o) => !o?.resigned_on)
+    .map((o) => ({
+      name: formatOfficerName(o.name || o.full_name || 'Unknown'),
+      officer_role: formatOfficerRole(o.officer_role || o.role || 'Director'),
+      appointed_on: o.appointed_on || null,
+      resigned_on: null,
+    }));
 };
 
 const getNextTaxYear = (taxYear) => {
@@ -656,7 +695,7 @@ const mapClientFromDb = (d) => ({
   el_ref: d.el_ref || '',
   el_doc_url: d.el_doc_url || '',
   el_scope: Array.isArray(d.el_scope) ? d.el_scope : [],
-  officers: Array.isArray(d.officers) ? d.officers : [],
+  officers: filterActiveOfficers(d.officers),
   key_contacts: Array.isArray(d.key_contacts) ? d.key_contacts : [],
   lastContactedAt: d.last_contacted_at || null,
   lastContactedById: d.last_contacted_by_id || 'u1',
@@ -1033,13 +1072,8 @@ export default function App() {
         ? ch.directors
         : null;
       const fetchedOfficers = rawOfficers
-        ? rawOfficers.map((o) => ({
-            name: o.name || o.full_name || 'Unknown',
-            officer_role: o.officer_role || o.role || 'Director',
-            appointed_on: o.appointed_on || null,
-            resigned_on: o.resigned_on || null,
-          }))
-        : client.officers || [];
+        ? filterActiveOfficers(rawOfficers)
+        : filterActiveOfficers(client.officers);
 
       const updatePayload = {
         company_name: ch.company_name || client.name,
@@ -1161,7 +1195,7 @@ export default function App() {
   };
 
   // --- Client CRUD ---
-  const handleCreateClient = async (clientData, chData) => {
+  const handleCreateClient = async (clientData, chData, initialJobs = {}) => {
     const entityMap = { 'Limited Company': 'ltd', 'Sole Trader': 'sole_trader', Partnership: 'partnership' };
     const payload = {
       company_name: clientData.name,
@@ -1172,6 +1206,9 @@ export default function App() {
       primary_contact_email: clientData.contactEmail || null,
       client_ref: clientData.client_ref || suggestNextClientRef(clients),
       year_end: clientData.yearEnd || '31 Mar',
+      vat_stagger: clientData.vatStagger || 'None',
+      mtd_enabled: Boolean(clientData.mtdEnabled),
+      payroll_frequency: clientData.payrollFrequency || 'None',
       onboarding_checklist: DEFAULT_ONBOARDING_CHECKLIST,
       aml_status: clientData.aml_status || 'pending',
       officers: Array.isArray(chData?.officers) ? chData.officers : [],
@@ -1188,11 +1225,31 @@ export default function App() {
     setClients((prev) => [mapped, ...prev]);
     setShowNewClientModal(false);
 
-    if (chData?.company_number) {
-      setTimeout(() => handleSyncCompaniesHouse(mapped.id, chData.company_number), 50);
-    } else {
-      showToast(`Saved ${mapped.name} to database`);
+    if (chData?.company_number && (initialJobs.accounts || initialJobs.cs01)) {
+      await handleSyncCompaniesHouse(mapped.id, chData.company_number);
+    } else if (initialJobs.accounts || initialJobs.cs01) {
+      if (initialJobs.accounts) {
+        const defs = suggestNewJobDefaults(mapped, 'accounts');
+        await handleCreateJob({ clientId: mapped.id, serviceType: 'accounts', ...defs, status: 'not_started', silent: true });
+      }
+      if (initialJobs.cs01 && mapped.entityType !== 'Sole Trader') {
+        const defs = suggestNewJobDefaults(mapped, 'cs01');
+        await handleCreateJob({ clientId: mapped.id, serviceType: 'cs01', ...defs, status: 'not_started', silent: true });
+      }
     }
+    if (initialJobs.vat) {
+      const defs = suggestNewJobDefaults(mapped, 'vat');
+      await handleCreateJob({ clientId: mapped.id, serviceType: 'vat', ...defs, status: 'not_started', silent: true });
+    }
+    if (initialJobs.mtd) {
+      const defs = suggestNewJobDefaults(mapped, 'mtd');
+      await handleCreateJob({ clientId: mapped.id, serviceType: 'mtd', ...defs, status: 'not_started', silent: true });
+    }
+    if (initialJobs.payroll) {
+      const defs = suggestNewJobDefaults(mapped, 'payroll');
+      await handleCreateJob({ clientId: mapped.id, serviceType: 'payroll', ...defs, status: 'not_started', silent: true });
+    }
+    showToast(`Saved ${mapped.name} and created selected jobs`);
   };
 
   const handleUpdateClientPatch = async (clientId, patch, toastMessage) => {
@@ -1690,6 +1747,10 @@ export default function App() {
     if (!target || target.status === 'credit_note' || target.status === 'credited') return;
     const cnCount = invoices.filter((i) => i.status === 'credit_note').length + 1;
     const cnRef = `CN-${TODAY.slice(0, 4)}-${String(cnCount).padStart(4, '0')}`;
+    const cnLineItems = (target.line_items?.length
+      ? target.line_items
+      : [{ id: 'li-cn', description: target.description, qty: 1, unitPrice: target.amount_net, vatRate: target.vat_amount > 0 ? 20 : 0 }]
+    ).map((li, i) => ({ ...li, id: `li-cn-${i}`, unitPrice: -Math.abs(Number(li.unitPrice) || 0) }));
     const cnPayload = {
       invoice_ref: cnRef, client_id: target.client_id, job_id: target.job_id || null,
       description: `Credit Note reversing ${target.invoice_ref}`,
@@ -1698,10 +1759,13 @@ export default function App() {
       amount_gross: -Math.abs(Number(target.amount_gross) || 0),
       amount_paid: 0, status: 'credit_note', date_raised: TODAY, due_date: TODAY,
       payment_method: target.payment_method || 'bacs',
+      line_items: cnLineItems,
+      related_invoice_ref: target.invoice_ref,
     };
     const { data, error } = await supabase.from('invoices').insert([cnPayload]).select().single();
     if (error) { showToast(`Credit note failed: ${error.message}`); return; }
-    await supabase.from('invoices').update({ status: 'credited' }).eq('id', invId);
+    const { error: voidErr } = await supabase.from('invoices').update({ status: 'credited', related_invoice_ref: cnRef }).eq('id', invId);
+    if (voidErr) { showToast(`Credit note created (${cnRef}), but voiding original failed: ${voidErr.message}`); }
     const creditNote = {
       ...mapInvoiceFromDb(data),
       line_items: (target.line_items?.length ? target.line_items : [{ id: 'li-cn', description: target.description, qty: 1, unitPrice: target.amount_net, vatRate: target.vat_amount > 0 ? 20 : 0 }]).map((li, i) => ({ ...li, id: `li-cn-${i}`, unitPrice: -Math.abs(Number(li.unitPrice) || 0) })),
@@ -2273,6 +2337,7 @@ export default function App() {
       {/* New Client Modal with Live Companies House Lookup */}
       {showNewClientModal && (
         <NewClientModal
+          suggestedRef={suggestNextClientRef(clients)}
           onClose={() => setShowNewClientModal(false)}
           onCreate={handleCreateClient}
         />
@@ -3153,7 +3218,7 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
       }
       return va.localeCompare(vb) * mult;
     });
-  }, [jobs, clients, filters, sortBy, sortDir, hideFiled]);
+  }, [jobs, clients, filters, sortBy, sortDir, hideFiled, includeArchivedClients]);
 
   return (
     <div className="space-y-4">
@@ -3373,6 +3438,8 @@ function ClientsDirectoryView({ clients, jobs, invoices, search, setSearch, enti
                       <td className="px-3 py-3">
                         <div className="text-slate-600 mb-1">{client.entityType}</div>
                         <div className="flex flex-wrap gap-1">
+                          <span className="rounded bg-blue-50 border border-blue-200 px-1.5 text-[9px] font-semibold text-blue-700">Accounts</span>
+                          {client.entityType !== 'Sole Trader' && <span className="rounded bg-slate-100 border border-slate-200 px-1.5 text-[9px] font-semibold text-slate-600">CS01</span>}
                           {client.vatStagger && client.vatStagger !== 'None' && <span className="rounded bg-violet-50 border border-violet-200 px-1.5 text-[9px] font-semibold text-violet-700">VAT</span>}
                           {client.mtdEnabled && <span className="rounded bg-teal-50 border border-teal-200 px-1.5 text-[9px] font-semibold text-teal-700">MTD</span>}
                           {client.payrollFrequency && client.payrollFrequency !== 'None' && <span className="rounded bg-rose-50 border border-rose-200 px-1.5 text-[9px] font-semibold text-rose-700">Payroll</span>}
@@ -3593,7 +3660,7 @@ function ClientDetailView({
                     </div>
                     <div className="text-[11px] text-slate-500">{o.officer_role || o.role || 'Director'}{o.appointed_on ? ` • Appointed ${formatDateShort(o.appointed_on)}` : ''}</div>
                   </div>
-                  <button onClick={() => onAddDirectorToSa({ name: o.name, role: o.officer_role || 'Director' })} className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100">
+                  <button onClick={() => onAddDirectorToSa({ name: formatOfficerName(o.name), role: formatOfficerRole(o.officer_role || 'Director') })} className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100">
                     + Track SA100
                   </button>
                 </div>
@@ -3793,7 +3860,8 @@ function ClientDetailView({
                         {(inv.status === 'raised' || inv.status === 'overdue' || inv.status === 'part_paid') && <button onClick={() => onMarkInvoicePaid(inv.id)} className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700">Mark Paid</button>}
                         {(inv.status === 'paid' || inv.status === 'part_paid') && <button onClick={() => onRevertInvoicePayment(inv.id)} className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800">Undo Paid</button>}
                         {(inv.status === 'raised' || inv.status === 'part_paid' || inv.status === 'paid' || inv.status === 'overdue') && <button onClick={() => onIssueCreditNote(inv.id)} className="rounded-md border border-fuchsia-200 bg-fuchsia-50 px-2 py-1 text-[11px] font-semibold text-fuchsia-700">Credit Note</button>}
-                        {inv.status === 'draft' && (<><button onClick={() => onEditInvoice(inv)} className="rounded-md border border-slate-200 p-1"><Edit3 className="h-3.5 w-3.5" /></button><button onClick={() => onDeleteInvoice(inv)} className="rounded-md border border-slate-200 p-1 text-rose-500"><Trash2 className="h-3.5 w-3.5" /></button></>)}
+                        {inv.status === 'draft' && <button onClick={() => onEditInvoice(inv)} className="rounded-md border border-slate-200 p-1" title="Edit draft"><Edit3 className="h-3.5 w-3.5" /></button>}
+                          <button onClick={() => onDeleteInvoice(inv)} className="rounded-md border border-slate-200 p-1 text-rose-500 hover:bg-rose-50" title="Delete invoice (moves to Recently Deleted)"><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
                     </td>
                   </tr>
@@ -3874,9 +3942,30 @@ function EditClientModal({ client, onClose, onSave }) {
   );
 }
 
-function NewClientModal({ onClose, onCreate }) {
-  const [form, setForm] = useState({ name: '', entityType: 'Limited Company', companyNumber: '', yearEnd: '31 Mar', contactName: '', contactEmail: '', address: '', aml_status: 'pending' });
+function NewClientModal({ suggestedRef = 'CL-001', onClose, onCreate }) {
+  const [form, setForm] = useState({
+    client_ref: suggestedRef,
+    name: '',
+    entityType: 'Limited Company',
+    companyNumber: '',
+    yearEnd: '31 Mar',
+    contactName: '',
+    contactEmail: '',
+    address: '',
+    vatStagger: 'None',
+    mtdEnabled: false,
+    payrollFrequency: 'None',
+    aml_status: 'pending',
+  });
+  const [initialJobs, setInitialJobs] = useState({
+    accounts: true,
+    cs01: true,
+    vat: false,
+    mtd: false,
+    payroll: false,
+  });
   const [chResult, setChResult] = useState(null);
+  const [chOfficers, setChOfficers] = useState([]);
   const [chLoading, setChLoading] = useState(false);
 
   const handleFetchCh = async () => {
@@ -3888,16 +3977,41 @@ function NewClientModal({ onClose, onCreate }) {
       const ch = await res.json();
       if (res.ok && !ch.error) {
         const yearEndStr = ch.year_end_day && ch.year_end_month ? `${String(ch.year_end_day).padStart(2, '0')} ${MONTH_NAMES[(ch.year_end_month - 1) % 12]}` : form.yearEnd;
-        setChResult(ch);
-        setForm((f) => ({ ...f, name: ch.company_name || f.name, companyNumber: ch.company_number || normalized, address: ch.registered_address || f.address, yearEnd: yearEndStr }));
+        const activeOfficers = filterActiveOfficers(ch.officers || ch.directors || []);
+        setChResult({ ...ch, officers: activeOfficers });
+        setChOfficers(activeOfficers);
+        setForm((f) => ({
+          ...f,
+          name: ch.company_name || f.name,
+          companyNumber: ch.company_number || normalized,
+          address: ch.registered_address || f.address,
+          yearEnd: yearEndStr,
+          contactName: f.contactName || activeOfficers[0]?.name || '',
+        }));
       }
     } finally { setChLoading(false); }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto">
       <div className="fixed inset-0 bg-slate-900/40" onClick={onClose} />
-      <form onSubmit={(e) => { e.preventDefault(); onCreate({ ...form, companyNumber: form.companyNumber ? normalizeCompanyNumber(form.companyNumber) : '—' }, chResult); }} className="relative z-10 w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 text-xs">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onCreate(
+            {
+              ...form,
+              companyNumber: form.companyNumber ? normalizeCompanyNumber(form.companyNumber) : '—',
+              vatStagger: initialJobs.vat ? (form.vatStagger === 'None' ? '1 Mar/Jun/Sep/Dec' : form.vatStagger) : 'None',
+              mtdEnabled: Boolean(initialJobs.mtd),
+              payrollFrequency: initialJobs.payroll ? (form.payrollFrequency === 'None' ? 'Monthly' : form.payrollFrequency) : 'None',
+            },
+            chResult,
+            initialJobs
+          );
+        }}
+        className="relative z-10 w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 text-xs"
+      >
         <div className="flex items-center justify-between"><h3 className="text-base font-bold text-slate-900">Add New Client</h3><button type="button" onClick={onClose}><X className="h-5 w-5 text-slate-400" /></button></div>
         <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3 space-y-2">
           <div className="font-semibold text-blue-900 flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5" /> Live Companies House Lookup</div>
@@ -3905,17 +4019,66 @@ function NewClientModal({ onClose, onCreate }) {
             <input placeholder="e.g. 00445790 or SC684210" value={form.companyNumber} onChange={(e) => setForm((f) => ({ ...f, companyNumber: e.target.value }))} className="flex-1 rounded-lg border border-blue-200 bg-white px-3 py-1.5" />
             <button type="button" onClick={handleFetchCh} disabled={chLoading} className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">{chLoading ? 'Fetching...' : 'Fetch'}</button>
           </div>
-          {chResult && <div className="text-[11px] text-blue-800">Matched <strong>{chResult.company_name}</strong> ({chResult.company_number}) — Accounts, CS01 & officers will auto-sync on save.</div>}
+          {chResult && <div className="text-[11px] text-blue-800">Matched <strong>{chResult.company_name}</strong> ({chResult.company_number}) — {chOfficers.length} active director{chOfficers.length === 1 ? '' : 's'} found.</div>}
+          {chOfficers.length > 0 && (
+            <div className="pt-1">
+              <label className="mb-1 block text-[11px] font-semibold text-blue-900">Select Main Point of Contact (Active Directors)</label>
+              <select
+                value={form.contactName}
+                onChange={(e) => setForm((f) => ({ ...f, contactName: e.target.value }))}
+                className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Choose a director...</option>
+                {chOfficers.map((o, i) => (
+                  <option key={`${o.name}-${i}`} value={o.name}>{o.name} ({o.officer_role})</option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="sm:col-span-2"><label className="mb-1 block font-semibold text-slate-600">Client Name</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
+          <div><label className="mb-1 block font-semibold text-slate-600">Client Ref</label><input value={form.client_ref} onChange={(e) => setForm((f) => ({ ...f, client_ref: e.target.value }))} placeholder="e.g. CL-001" className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono" /></div>
           <div><label className="mb-1 block font-semibold text-slate-600">Entity Type</label><select value={form.entityType} onChange={(e) => setForm((f) => ({ ...f, entityType: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><option value="Limited Company">Limited Company</option><option value="Sole Trader">Sole Trader</option><option value="Partnership">Partnership</option></select></div>
+          <div className="sm:col-span-2"><label className="mb-1 block font-semibold text-slate-600">Client Name</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
           <div><label className="mb-1 block font-semibold text-slate-600">Year-End</label><input value={form.yearEnd} onChange={(e) => setForm((f) => ({ ...f, yearEnd: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
-          <div className="sm:col-span-2"><label className="mb-1 block font-semibold text-slate-600">Address</label><input value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
           <div><label className="mb-1 block font-semibold text-slate-600">Contact Name</label><input value={form.contactName} onChange={(e) => setForm((f) => ({ ...f, contactName: e.target.value }))} required className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
-          <div><label className="mb-1 block font-semibold text-slate-600">Contact Email</label><input type="email" value={form.contactEmail} onChange={(e) => setForm((f) => ({ ...f, contactEmail: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
+          <div className="sm:col-span-2"><label className="mb-1 block font-semibold text-slate-600">Contact Email</label><input type="email" value={form.contactEmail} onChange={(e) => setForm((f) => ({ ...f, contactEmail: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
+          <div className="sm:col-span-2"><label className="mb-1 block font-semibold text-slate-600">Address</label><input value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
         </div>
-        <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-600">Cancel</button><button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700">Save Client</button></div>
+
+        {/* Auto-Create Jobs on Save */}
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+          <div className="font-semibold text-emerald-900">Automatically Set Up Jobs on Job Board</div>
+          <div className="flex flex-wrap gap-3">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700"><input type="checkbox" checked={initialJobs.accounts} onChange={(e) => setInitialJobs((j) => ({ ...j, accounts: e.target.checked }))} /> Accounts & CT600</label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700"><input type="checkbox" checked={initialJobs.cs01} onChange={(e) => setInitialJobs((j) => ({ ...j, cs01: e.target.checked }))} /> CS01</label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700"><input type="checkbox" checked={initialJobs.vat} onChange={(e) => setInitialJobs((j) => ({ ...j, vat: e.target.checked }))} /> VAT Return</label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700"><input type="checkbox" checked={initialJobs.mtd} onChange={(e) => setInitialJobs((j) => ({ ...j, mtd: e.target.checked }))} /> MTD Quarterly</label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700"><input type="checkbox" checked={initialJobs.payroll} onChange={(e) => setInitialJobs((j) => ({ ...j, payroll: e.target.checked }))} /> Payroll</label>
+          </div>
+          {initialJobs.vat && (
+            <div className="pt-1 flex items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-600">VAT Stagger:</span>
+              <select value={form.vatStagger === 'None' ? '1 Mar/Jun/Sep/Dec' : form.vatStagger} onChange={(e) => setForm((f) => ({ ...f, vatStagger: e.target.value }))} className="rounded border border-emerald-200 bg-white px-2 py-1 text-[11px]">
+                <option value="Monthly">Monthly</option>
+                <option value="1 Mar/Jun/Sep/Dec">1 Mar/Jun/Sep/Dec</option>
+                <option value="2 Apr/Jul/Oct/Jan">2 Apr/Jul/Oct/Jan</option>
+                <option value="3 May/Aug/Nov/Feb">3 May/Aug/Nov/Feb</option>
+              </select>
+            </div>
+          )}
+          {initialJobs.payroll && (
+            <div className="pt-1 flex items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-600">Payroll Freq:</span>
+              <select value={form.payrollFrequency === 'None' ? 'Monthly' : form.payrollFrequency} onChange={(e) => setForm((f) => ({ ...f, payrollFrequency: e.target.value }))} className="rounded border border-emerald-200 bg-white px-2 py-1 text-[11px]">
+                <option value="Monthly">Monthly</option>
+                <option value="Weekly">Weekly</option>
+              </select>
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-600">Cancel</button><button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700">Save Client & Create Jobs</button></div>
       </form>
     </div>
   );
@@ -3997,7 +4160,8 @@ function BillingView({ invoices, clients, filters, setFilters, onPreviewInvoice,
                           )}
                           {(inv.status === 'paid' || inv.status === 'part_paid') && <button onClick={() => onRevertPayment(inv.id)} className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800">Undo Paid</button>}
                           {(inv.status === 'raised' || inv.status === 'overdue' || inv.status === 'part_paid' || inv.status === 'paid') && <button onClick={() => onIssueCreditNote(inv.id)} className="inline-flex items-center gap-1 rounded-md border border-fuchsia-200 bg-fuchsia-50 px-2 py-1 text-[11px] font-semibold text-fuchsia-700"><MinusCircle className="h-3 w-3" /> Credit Note</button>}
-                          {inv.status === 'draft' && (<><button onClick={() => onEditInvoice(inv)} className="rounded-md border border-slate-200 p-1"><Edit3 className="h-3.5 w-3.5" /></button><button onClick={() => onDeleteInvoice(inv)} className="rounded-md border border-slate-200 p-1 text-rose-500"><Trash2 className="h-3.5 w-3.5" /></button></>)}
+                          {inv.status === 'draft' && <button onClick={() => onEditInvoice(inv)} className="rounded-md border border-slate-200 p-1" title="Edit draft"><Edit3 className="h-3.5 w-3.5" /></button>}
+                          <button onClick={() => onDeleteInvoice(inv)} className="rounded-md border border-slate-200 p-1 text-rose-500 hover:bg-rose-50" title="Delete invoice (moves to Recently Deleted)"><Trash2 className="h-3.5 w-3.5" /></button>
                         </div>
                       </td>
                     </tr>
