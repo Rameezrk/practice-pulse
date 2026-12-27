@@ -10,6 +10,20 @@ function normalizeCompanyNumber(raw: string): string {
   return /^\d+$/.test(cleaned) ? cleaned.padStart(8, '0') : cleaned;
 }
 
+const toTitleCase = (s: string) =>
+  s.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
+
+const formatOfficerName = (raw: string) => {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.includes(',')) {
+    const [last, ...rest] = s.split(',');
+    const first = rest.join(' ').trim();
+    return `${toTitleCase(first)} ${toTitleCase(last.trim())}`.trim();
+  }
+  return toTitleCase(s);
+};
+
 export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ number: string }> }
@@ -55,12 +69,15 @@ export async function GET(
   const data = await res.json();
   const officersData = officersRes.ok ? await officersRes.json() : { items: [] };
 
-  const officers = (officersData.items || []).map((o: any) => ({
-    name: o.name,
-    officer_role: o.officer_role || 'director',
-    appointed_on: o.appointed_on || null,
-    resigned_on: o.resigned_on || null,
-  }));
+  // Keep only active (non-resigned) officers, format names as Firstname Lastname, and capitalise roles
+  const officers = (officersData.items || [])
+    .filter((o: any) => !o.resigned_on)
+    .map((o: any) => ({
+      name: formatOfficerName(o.name),
+      officer_role: toTitleCase((o.officer_role || 'director').replace(/[-_]+/g, ' ')),
+      appointed_on: o.appointed_on || null,
+      resigned_on: null,
+    }));
 
   const addr = data.registered_office_address || {};
   const formattedAddress = [
