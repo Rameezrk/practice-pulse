@@ -393,7 +393,7 @@ const calcMtdDeadline = (periodEndIso) => {
 const toTitleCase = (str) =>
   String(str || '')
     .toLowerCase()
-    .replace(/([a-z])/g, (m) => m.toUpperCase());
+    .replace(/\b([a-z])/g, (m) => m.toUpperCase());
 
 // Convert Companies House "LASTNAME, Firstname Middle" -> "Firstname Middle Lastname"
 const formatOfficerName = (raw) => {
@@ -674,7 +674,7 @@ const mapClientFromDb = (d) => ({
   payeRef: d.paye_ref || '—',
   vatStagger: d.vat_stagger || 'None',
   mtdEnabled: Boolean(d.mtd_enabled),
-  payrollFrequency: d.payroll_frequency || 'None',
+  payrollFrequency: toTitleCase(d.payroll_frequency || 'none'),
   address: d.registered_address || '',
   contactName: d.primary_contact_name || '—',
   contactEmail: d.primary_contact_email || '—',
@@ -1208,7 +1208,7 @@ export default function App() {
       year_end: clientData.yearEnd || '31 Mar',
       vat_stagger: clientData.vatStagger || 'None',
       mtd_enabled: Boolean(clientData.mtdEnabled),
-      payroll_frequency: clientData.payrollFrequency || 'None',
+      payroll_frequency: String(clientData.payrollFrequency || 'none').toLowerCase(),
       onboarding_checklist: DEFAULT_ONBOARDING_CHECKLIST,
       aml_status: clientData.aml_status || 'pending',
       officers: Array.isArray(chData?.officers) ? chData.officers : [],
@@ -1266,7 +1266,7 @@ export default function App() {
     if (patch.yearEnd !== undefined) dbPayload.year_end = patch.yearEnd || null;
     if (patch.vatStagger !== undefined) dbPayload.vat_stagger = patch.vatStagger || 'None';
     if (patch.mtdEnabled !== undefined) dbPayload.mtd_enabled = Boolean(patch.mtdEnabled);
-    if (patch.payrollFrequency !== undefined) dbPayload.payroll_frequency = patch.payrollFrequency || 'None';
+    if (patch.payrollFrequency !== undefined) dbPayload.payroll_frequency = String(patch.payrollFrequency || 'none').toLowerCase();
     if (patch.address !== undefined) dbPayload.registered_address = patch.address || null;
     if (patch.contactName !== undefined) dbPayload.primary_contact_name = patch.contactName || null;
     if (patch.contactEmail !== undefined) dbPayload.primary_contact_email = patch.contactEmail || null;
@@ -1344,7 +1344,7 @@ export default function App() {
           year_end: r.year_end?.trim() || null,
           vat_stagger: r.vat_stagger?.trim() || 'None',
           mtd_enabled: parseBoolCsv(r.mtd_enabled),
-          payroll_frequency: r.payroll_frequency?.trim() || 'None',
+          payroll_frequency: String(r.payroll_frequency || 'none').trim().toLowerCase(),
           registered_address: r.address?.trim() || null,
           primary_contact_name: r.contact_name?.trim() || null,
           primary_contact_email: r.contact_email?.trim() || null,
@@ -1842,7 +1842,7 @@ export default function App() {
   const handleExportFullBackupJson = () => {
     const backup = {
       exported_at: new Date().toISOString(),
-      version: 'practicepulse-v4',
+      version: 'practicepulse-v6',
       clients,
       jobs,
       invoices,
@@ -3438,11 +3438,33 @@ function ClientsDirectoryView({ clients, jobs, invoices, search, setSearch, enti
                       <td className="px-3 py-3">
                         <div className="text-slate-600 mb-1">{client.entityType}</div>
                         <div className="flex flex-wrap gap-1">
-                          <span className="rounded bg-blue-50 border border-blue-200 px-1.5 text-[9px] font-semibold text-blue-700">Accounts</span>
-                          {client.entityType !== 'Sole Trader' && <span className="rounded bg-slate-100 border border-slate-200 px-1.5 text-[9px] font-semibold text-slate-600">CS01</span>}
-                          {client.vatStagger && client.vatStagger !== 'None' && <span className="rounded bg-violet-50 border border-violet-200 px-1.5 text-[9px] font-semibold text-violet-700">VAT</span>}
-                          {client.mtdEnabled && <span className="rounded bg-teal-50 border border-teal-200 px-1.5 text-[9px] font-semibold text-teal-700">MTD</span>}
-                          {client.payrollFrequency && client.payrollFrequency !== 'None' && <span className="rounded bg-rose-50 border border-rose-200 px-1.5 text-[9px] font-semibold text-rose-700">Payroll</span>}
+                          {Array.isArray(client.el_scope) && client.el_scope.length > 0 ? (
+                            client.el_scope.map((scopeId) => {
+                              const badgeStyles = {
+                                accounts: 'bg-blue-50 border-blue-200 text-blue-700',
+                                cs01: 'bg-slate-100 border-slate-200 text-slate-600',
+                                vat: 'bg-violet-50 border-violet-200 text-violet-700',
+                                mtd: 'bg-teal-50 border-teal-200 text-teal-700',
+                                payroll: 'bg-rose-50 border-rose-200 text-rose-700',
+                                sa100: 'bg-purple-50 border-purple-200 text-purple-700',
+                              };
+                              const badgeLabels = {
+                                accounts: 'Accounts',
+                                cs01: 'CS01',
+                                vat: 'VAT',
+                                mtd: 'MTD',
+                                payroll: 'Payroll',
+                                sa100: 'SA100',
+                              };
+                              return (
+                                <span key={scopeId} className={`rounded border px-1.5 text-[9px] font-semibold ${badgeStyles[scopeId] || 'bg-slate-100 border-slate-200 text-slate-600'}`}>
+                                  {badgeLabels[scopeId] || scopeId.toUpperCase()}
+                                </span>
+                              );
+                            })
+                          ) : (
+                            <span className="rounded bg-slate-50 border border-slate-200 px-1.5 text-[9px] font-medium text-slate-400">No scope set</span>
+                          )}
                         </div>
                       </td>
                       <td className="px-3 py-3"><ElBadge statusId={client.el_status || 'not_sent'} /></td>
@@ -3901,7 +3923,7 @@ function ClientDetailView({
 
 function EditClientModal({ client, onClose, onSave }) {
   const [form, setForm] = useState({
-    name: client.name, entityType: client.entityType || 'Limited Company',
+    client_ref: client.client_ref || '', name: client.name, entityType: client.entityType || 'Limited Company',
     companyNumber: client.companyNumber && client.companyNumber !== '—' ? client.companyNumber : '',
     utr: client.utr && client.utr !== '—' ? client.utr : '',
     vatNumber: client.vatNumber && client.vatNumber !== '—' ? client.vatNumber : '',
@@ -3920,7 +3942,8 @@ function EditClientModal({ client, onClose, onSave }) {
       <form onSubmit={(e) => { e.preventDefault(); onSave({ ...form, companyNumber: form.companyNumber ? normalizeCompanyNumber(form.companyNumber) : '—', utr: form.utr || '—', vatNumber: form.vatNumber || '—', payeRef: form.payeRef || '—' }); }} className="relative z-10 w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 text-xs">
         <div className="flex items-center justify-between"><h3 className="text-base font-bold text-slate-900">Edit Client Details</h3><button type="button" onClick={onClose}><X className="h-5 w-5 text-slate-400" /></button></div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="sm:col-span-2"><label className="mb-1 block font-semibold text-slate-600">Client Name</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
+          <div><label className="mb-1 block font-semibold text-slate-600">Client Ref</label><input value={form.client_ref} onChange={(e) => setForm((f) => ({ ...f, client_ref: e.target.value }))} placeholder="e.g. CL-001" className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono" /></div>
+          <div><label className="mb-1 block font-semibold text-slate-600">Client Name</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
           <div><label className="mb-1 block font-semibold text-slate-600">Entity Type</label><select value={form.entityType} onChange={(e) => setForm((f) => ({ ...f, entityType: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><option value="Limited Company">Limited Company</option><option value="Sole Trader">Sole Trader</option><option value="Partnership">Partnership</option></select></div>
           <div><label className="mb-1 block font-semibold text-slate-600">Company Number</label><input value={form.companyNumber} onChange={(e) => setForm((f) => ({ ...f, companyNumber: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
           <div><label className="mb-1 block font-semibold text-slate-600">UTR</label><input value={form.utr} onChange={(e) => setForm((f) => ({ ...f, utr: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
