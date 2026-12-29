@@ -1044,8 +1044,8 @@ export default function App() {
   }, [jobs, clients, invoices, saRecords, activeClientIds]);
 
   // --- Companies House Sync (Company + Officers + Accounts & CS01 Jobs) ---
-  const handleSyncCompaniesHouse = async (clientId, rawCompanyNumber) => {
-    const client = clients.find((c) => c.id === clientId);
+  const handleSyncCompaniesHouse = async (clientId, rawCompanyNumber, clientOverride = null) => {
+    const client = clientOverride || clients.find((c) => c.id === clientId);
     if (!client) return;
     const normalized = normalizeCompanyNumber(rawCompanyNumber || client.companyNumber);
     if (!normalized) {
@@ -1226,7 +1226,7 @@ export default function App() {
     setShowNewClientModal(false);
 
     if (chData?.company_number && (initialJobs.accounts || initialJobs.cs01)) {
-      await handleSyncCompaniesHouse(mapped.id, chData.company_number);
+      await handleSyncCompaniesHouse(mapped.id, chData.company_number, mapped);
     } else if (initialJobs.accounts || initialJobs.cs01) {
       if (initialJobs.accounts) {
         const defs = suggestNewJobDefaults(mapped, 'accounts');
@@ -1842,7 +1842,7 @@ export default function App() {
   const handleExportFullBackupJson = () => {
     const backup = {
       exported_at: new Date().toISOString(),
-      version: 'practicepulse-v6',
+      version: 'practicepulse-v7',
       clients,
       jobs,
       invoices,
