@@ -771,23 +771,6 @@ const mapInvoiceFromDb = (inv) => ({
   status: getEffectiveInvoiceStatus(inv),
 });
 
-const loadLocalJson = (key, fallback) => {
-  try {
-    const raw = typeof window !== 'undefined' && window.localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-};
-
-const saveLocalJson = (key, val) => {
-  try {
-    if (typeof window !== 'undefined') window.localStorage.setItem(key, JSON.stringify(val));
-  } catch {
-    // ignore storage errors
-  }
-};
-
 const downloadCsvFile = (filename, headers, rowsArray) => {
   const escapeCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const csv = [headers.map(escapeCell).join(','), ...rowsArray.map((r) => r.map(escapeCell).join(','))].join('\n');
@@ -1204,12 +1187,13 @@ export default function App() {
       registered_address: clientData.address || null,
       primary_contact_name: clientData.contactName || null,
       primary_contact_email: clientData.contactEmail || null,
-      client_ref: clientData.client_ref || suggestNextClientRef(clients),
+      client_ref: clientData.client_ref?.trim() || null,
       year_end: clientData.yearEnd || '31 Mar',
       vat_stagger: clientData.vatStagger || 'None',
       mtd_enabled: Boolean(clientData.mtdEnabled),
       payroll_frequency: String(clientData.payrollFrequency || 'none').toLowerCase(),
       onboarding_checklist: DEFAULT_ONBOARDING_CHECKLIST,
+      el_scope: Object.entries(initialJobs).filter(([, checked]) => checked).map(([id]) => id),
       aml_status: clientData.aml_status || 'pending',
       officers: Array.isArray(chData?.officers) ? chData.officers : [],
       is_active: true,
@@ -1305,8 +1289,8 @@ export default function App() {
 
   const requestDeleteClient = (client) => {
     setConfirmDelete({
-      title: `Delete ${client.name}?`,
-      message: 'This will permanently delete the client and any linked jobs/invoices in Supabase.',
+      title: `Move ${client.name} to Recently Deleted?`,
+      message: 'This hides the client from daily views. You can restore it within 30 days under Settings → Recently Deleted.',
       onConfirm: async () => {
         const nowIso = new Date().toISOString();
         const { error } = await supabase.from('clients').update({ deleted_at: nowIso }).eq('id', client.id);
@@ -1519,8 +1503,8 @@ export default function App() {
   const requestDeleteJob = (job) => {
     const clientName = clients.find((c) => c.id === job.clientId)?.name || 'client';
     setConfirmDelete({
-      title: `Delete ${getServiceObj(job.serviceType).short} job?`,
-      message: `Remove "${job.periodLabel}" for ${clientName} from Supabase?`,
+      title: `Move ${getServiceObj(job.serviceType).short} job to Recently Deleted?`,
+      message: `This hides "${job.periodLabel}" for ${clientName}. You can restore it within 30 days under Settings → Recently Deleted.`,
       onConfirm: async () => {
         const nowIso = new Date().toISOString();
         const { error } = await supabase.from('jobs').update({ deleted_at: nowIso }).eq('id', job.id);
@@ -1701,8 +1685,8 @@ export default function App() {
 
   const requestDeleteSaRecord = (rec) => {
     setConfirmDelete({
-      title: `Remove ${rec.fullName} (${rec.taxYear})?`,
-      message: 'This will remove this Self Assessment return from Supabase.',
+      title: `Move ${rec.fullName} (${rec.taxYear}) to Recently Deleted?`,
+      message: 'This hides the Self Assessment return. You can restore it within 30 days under Settings → Recently Deleted.',
       onConfirm: async () => {
         const nowIso = new Date().toISOString();
         const { error } = await supabase.from('self_assessments').update({ deleted_at: nowIso }).eq('id', rec.id);
@@ -1825,8 +1809,8 @@ export default function App() {
 
   const requestDeleteInvoice = (inv) => {
     setConfirmDelete({
-      title: `Delete Draft ${inv.invoice_ref}?`,
-      message: `This will permanently delete the draft invoice for ${formatGBP(inv.amount_gross)}.`,
+      title: `Move ${inv.invoice_ref} to Recently Deleted?`,
+      message: `This hides invoice ${inv.invoice_ref} (${formatGBP(inv.amount_gross)}). You can restore it within 30 days under Settings → Recently Deleted.`,
       onConfirm: async () => {
         const nowIso = new Date().toISOString();
         const { error } = await supabase.from('invoices').update({ deleted_at: nowIso }).eq('id', inv.id);
@@ -1842,7 +1826,7 @@ export default function App() {
   const handleExportFullBackupJson = () => {
     const backup = {
       exported_at: new Date().toISOString(),
-      version: 'practicepulse-v7',
+      version: 'practicepulse-v8',
       clients,
       jobs,
       invoices,
@@ -2337,7 +2321,6 @@ export default function App() {
       {/* New Client Modal with Live Companies House Lookup */}
       {showNewClientModal && (
         <NewClientModal
-          suggestedRef={suggestNextClientRef(clients)}
           onClose={() => setShowNewClientModal(false)}
           onCreate={handleCreateClient}
         />
@@ -3965,9 +3948,9 @@ function EditClientModal({ client, onClose, onSave }) {
   );
 }
 
-function NewClientModal({ suggestedRef = 'CL-001', onClose, onCreate }) {
+function NewClientModal({ onClose, onCreate }) {
   const [form, setForm] = useState({
-    client_ref: suggestedRef,
+    client_ref: '',
     name: '',
     entityType: 'Limited Company',
     companyNumber: '',
@@ -4060,7 +4043,7 @@ function NewClientModal({ suggestedRef = 'CL-001', onClose, onCreate }) {
           )}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div><label className="mb-1 block font-semibold text-slate-600">Client Ref</label><input value={form.client_ref} onChange={(e) => setForm((f) => ({ ...f, client_ref: e.target.value }))} placeholder="e.g. CL-001" className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono" /></div>
+          <div><label className="mb-1 block font-semibold text-slate-600">Client Ref</label><input value={form.client_ref} onChange={(e) => setForm((f) => ({ ...f, client_ref: e.target.value }))} placeholder="Optional (e.g. CL-001)" className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono" /></div>
           <div><label className="mb-1 block font-semibold text-slate-600">Entity Type</label><select value={form.entityType} onChange={(e) => setForm((f) => ({ ...f, entityType: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><option value="Limited Company">Limited Company</option><option value="Sole Trader">Sole Trader</option><option value="Partnership">Partnership</option></select></div>
           <div className="sm:col-span-2"><label className="mb-1 block font-semibold text-slate-600">Client Name</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
           <div><label className="mb-1 block font-semibold text-slate-600">Year-End</label><input value={form.yearEnd} onChange={(e) => setForm((f) => ({ ...f, yearEnd: e.target.value }))} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" /></div>
@@ -4661,7 +4644,7 @@ function NewJobModal({ clients, onClose, onCreate }) {
           {serviceType === 'vat' && 'VAT auto-calculates to the 7th (+1 month & 7 days after period end).'}
           {serviceType === 'accounts' && 'Accounts auto-calculates to the Companies House filing deadline (9 months after period end).'}
           {serviceType === 'cs01' && 'CS01 auto-calculates to 14 days after made-up-to date.'}
-          {serviceType === 'mtd' && 'MTD Quarterly auto-calculates to the 7th of the following month.'}
+          {serviceType === 'mtd' && 'MTD Quarterly auto-calculates to 1 month + 7 days (e.g. 30 Jun → 7 Aug; 5 Jul → 7 Aug).'}
           {serviceType === 'payroll' && 'Payroll due date defaults to the period end date.'}
         </div>
         <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-600">Cancel</button><button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white">Create Job</button></div>
