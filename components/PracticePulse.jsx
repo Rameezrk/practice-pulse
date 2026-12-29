@@ -1826,7 +1826,7 @@ export default function App() {
   const handleExportFullBackupJson = () => {
     const backup = {
       exported_at: new Date().toISOString(),
-      version: 'practicepulse-v8',
+      version: 'practicepulse-v9',
       clients,
       jobs,
       invoices,
@@ -3151,6 +3151,8 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
   const [sortDir, setSortDir] = useState('asc');
   const [hideFiled, setHideFiled] = useState(false);
   const [includeArchivedClients, setIncludeArchivedClients] = useState(false);
+  const [showFiledGroup, setShowFiledGroup] = useState(false);
+  const [showAllKanbanFiled, setShowAllKanbanFiled] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkAssignee, setBulkAssignee] = useState('u1');
 
@@ -3202,6 +3204,37 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
       return va.localeCompare(vb) * mult;
     });
   }, [jobs, clients, filters, sortBy, sortDir, hideFiled, includeArchivedClients]);
+
+  const urgencyGroups = useMemo(() => {
+    const overdue = [];
+    const next7 = [];
+    const thisMonth = [];
+    const later = [];
+    const filed = [];
+    filteredJobs.forEach((j) => {
+      if (j.status === 'filed') {
+        filed.push(j);
+      } else if (isOverdue(j)) {
+        overdue.push(j);
+      } else {
+        const diff = daysFromToday(j.statutory_deadline);
+        if (diff >= 0 && diff <= 7) {
+          next7.push(j);
+        } else if (isDueThisMonth(j)) {
+          thisMonth.push(j);
+        } else {
+          later.push(j);
+        }
+      }
+    });
+    return [
+      { id: 'overdue', label: 'Overdue', jobs: overdue, headerClass: 'bg-rose-50/90 text-rose-800 border-y border-rose-200', dotClass: 'bg-rose-500', collapsible: false },
+      { id: 'next7', label: 'Due in Next 7 Days', jobs: next7, headerClass: 'bg-amber-50/90 text-amber-900 border-y border-amber-200', dotClass: 'bg-amber-500', collapsible: false },
+      { id: 'thisMonth', label: 'Due This Month', jobs: thisMonth, headerClass: 'bg-indigo-50/80 text-indigo-900 border-y border-indigo-200', dotClass: 'bg-indigo-500', collapsible: false },
+      { id: 'later', label: 'Later', jobs: later, headerClass: 'bg-slate-100/80 text-slate-700 border-y border-slate-200', dotClass: 'bg-slate-400', collapsible: false },
+      { id: 'filed', label: 'Filed / Completed', jobs: filed, headerClass: 'bg-emerald-50/80 text-emerald-900 border-y border-emerald-200 hover:bg-emerald-100/60 cursor-pointer', dotClass: 'bg-emerald-500', collapsible: true },
+    ].filter((g) => g.jobs.length > 0);
+  }, [filteredJobs]);
 
   return (
     <div className="space-y-4">
@@ -3278,47 +3311,75 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredJobs.map((job) => {
-                  const client = clients.find((c) => c.id === job.clientId);
-                  const overdue = isOverdue(job);
-                  const covered = formatPeriodCovered(job.period_start, job.period_end);
+                {urgencyGroups.map((group) => {
+                  const isCollapsed = group.collapsible && !showFiledGroup;
                   return (
-                    <tr key={job.id} onClick={() => onSelectJob(job.id)} className="cursor-pointer hover:bg-slate-50">
-                      <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={selectedIds.includes(job.id)} onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, job.id] : prev.filter((id) => id !== job.id))} /></td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
-                          {client?.client_ref && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-500">{client.client_ref}</span>}
-                          {client?.name || 'Unknown client'}
-                          {isSnoozed(job) && <span className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500"><BellOff className="h-2.5 w-2.5" /> Snoozed {formatDateShort(job.next_follow_up_date)}</span>}
-                        </div>
-                        <div className="text-[11px] text-slate-500">{job.periodLabel}{covered ? ` (${covered})` : ''}</div>
-                      </td>
-                      <td className="px-3 py-3"><ServiceBadge serviceId={job.serviceType} /></td>
-                      <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                        <select value={job.status} onChange={(e) => onStatusChange(job.id, e.target.value)} className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold focus:outline-none cursor-pointer ${getStatusObj(job.status).badgeClass}`}>
-                          {STATUSES.map((s) => <option key={s.id} value={s.id} className="bg-white text-slate-800">{s.label}</option>)}
-                        </select>
-                      </td>
-                      <td className="px-3 py-3 tabular-nums text-slate-600">{formatDateShort(job.chaseDate)}</td>
-                      <td className={`px-3 py-3 tabular-nums font-semibold ${overdue ? 'text-rose-600' : 'text-slate-800'}`}>
-                        {formatDateShort(job.statutory_deadline)}
-                        {job.is_deadline_overridden && <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 border border-amber-200">Override</span>}
-                      </td>
-                      <td className="px-3 py-3 tabular-nums whitespace-nowrap">
-                        {job.filed_at ? (
-                          <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${job.statutory_deadline && job.filed_at > job.statutory_deadline ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>
-                            {formatDateShort(job.filed_at)}
-                            {job.statutory_deadline && job.filed_at > job.statutory_deadline ? ' (Late)' : ''}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300">—</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3"><div className="flex items-center gap-1.5"><Avatar userId={job.assigneeId} size="xs" /><span>{getUserObj(job.assigneeId).name}</span></div></td>
-                      <td className="px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                        <button onClick={() => onDeleteJob(job)} className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-400 hover:text-rose-600 hover:border-rose-200"><Trash2 className="h-3.5 w-3.5" /></button>
-                      </td>
-                    </tr>
+                    <React.Fragment key={group.id}>
+                      <tr
+                        onClick={group.collapsible ? () => setShowFiledGroup((v) => !v) : undefined}
+                        className={`text-[11px] font-bold uppercase tracking-wider ${group.headerClass}`}
+                      >
+                        <td colSpan={9} className="px-4 py-2">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              {group.collapsible && <span className="text-xs leading-none">{showFiledGroup ? '▾' : '▸'}</span>}
+                              <span className={`h-2 w-2 rounded-full ${group.dotClass}`} />
+                              <span>{group.label}</span>
+                              <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold tabular-nums border border-black/10">{group.jobs.length}</span>
+                            </div>
+                            {group.collapsible && (
+                              <span className="text-[10px] font-semibold normal-case tracking-normal opacity-80">
+                                {showFiledGroup ? 'Click to collapse' : 'Click to expand'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {!isCollapsed && group.jobs.map((job) => {
+                        const client = clients.find((c) => c.id === job.clientId);
+                        const overdue = isOverdue(job);
+                        const covered = formatPeriodCovered(job.period_start, job.period_end);
+                        const isFiledRow = job.status === 'filed';
+                        return (
+                          <tr key={job.id} onClick={() => onSelectJob(job.id)} className={`cursor-pointer hover:bg-slate-50 ${isFiledRow ? 'opacity-65 bg-slate-50/50' : ''}`}>
+                            <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={selectedIds.includes(job.id)} onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, job.id] : prev.filter((id) => id !== job.id))} /></td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                                {client?.client_ref && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-500">{client.client_ref}</span>}
+                                {client?.name || 'Unknown client'}
+                                {isSnoozed(job) && <span className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500"><BellOff className="h-2.5 w-2.5" /> Snoozed {formatDateShort(job.next_follow_up_date)}</span>}
+                              </div>
+                              <div className="text-[11px] text-slate-500">{job.periodLabel}{covered ? ` (${covered})` : ''}</div>
+                            </td>
+                            <td className="px-3 py-3"><ServiceBadge serviceId={job.serviceType} /></td>
+                            <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                              <select value={job.status} onChange={(e) => onStatusChange(job.id, e.target.value)} className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold focus:outline-none cursor-pointer ${getStatusObj(job.status).badgeClass}`}>
+                                {STATUSES.map((s) => <option key={s.id} value={s.id} className="bg-white text-slate-800">{s.label}</option>)}
+                              </select>
+                            </td>
+                            <td className="px-3 py-3 tabular-nums text-slate-600">{formatDateShort(job.chaseDate)}</td>
+                            <td className={`px-3 py-3 tabular-nums font-semibold ${overdue ? 'text-rose-600' : 'text-slate-800'}`}>
+                              {formatDateShort(job.statutory_deadline)}
+                              {job.is_deadline_overridden && <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 border border-amber-200">Override</span>}
+                            </td>
+                            <td className="px-3 py-3 tabular-nums whitespace-nowrap">
+                              {job.filed_at ? (
+                                <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${job.statutory_deadline && job.filed_at > job.statutory_deadline ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>
+                                  {formatDateShort(job.filed_at)}
+                                  {job.statutory_deadline && job.filed_at > job.statutory_deadline ? ' (Late)' : ''}
+                                </span>
+                              ) : (
+                                <span className="text-slate-300">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3"><div className="flex items-center gap-1.5"><Avatar userId={job.assigneeId} size="xs" /><span>{getUserObj(job.assigneeId).name}</span></div></td>
+                            <td className="px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                              <button onClick={() => onDeleteJob(job)} className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-400 hover:text-rose-600 hover:border-rose-200"><Trash2 className="h-3.5 w-3.5" /></button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -3329,11 +3390,13 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
         <div className="flex gap-4 overflow-x-auto pb-4">
           {STATUSES.map((status) => {
             const colJobs = filteredJobs.filter((j) => j.status === status.id);
+            const isFiledCol = status.id === 'filed';
+            const visibleColJobs = isFiledCol && !showAllKanbanFiled ? colJobs.slice(0, 5) : colJobs;
             return (
               <div key={status.id} className={`flex w-72 shrink-0 flex-col rounded-xl border border-slate-200 border-t-4 bg-slate-100/70 ${status.headerBorder}`}>
                 <div className="flex items-center justify-between px-3.5 py-2.5"><span className="text-xs font-bold text-slate-800">{status.label}</span><span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 border border-slate-200 tabular-nums">{colJobs.length}</span></div>
                 <div className="flex flex-1 flex-col gap-2.5 p-2.5 pt-0 max-h-[68vh] overflow-y-auto">
-                  {colJobs.map((job) => (
+                  {visibleColJobs.map((job) => (
                     <div key={job.id} onClick={() => onSelectJob(job.id)} className="cursor-pointer rounded-lg border border-slate-200 bg-white p-3 shadow-sm hover:border-indigo-300">
                       <div className="flex items-start justify-between gap-2"><span className="text-xs font-semibold text-slate-900">{clients.find((c) => c.id === job.clientId)?.name || 'Unknown'}</span><ServiceBadge serviceId={job.serviceType} /></div>
                       <div className="mt-1 text-[11px] text-slate-500">{job.periodLabel}</div>
@@ -3348,6 +3411,14 @@ function JobBoardView({ jobs, clients, viewMode, setViewMode, filters, setFilter
                       </div>
                     </div>
                   ))}
+                  {isFiledCol && colJobs.length > 5 && (
+                    <button
+                      onClick={() => setShowAllKanbanFiled((v) => !v)}
+                      className="mt-1 rounded-lg border border-slate-300 bg-white py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                    >
+                      {showAllKanbanFiled ? 'Show recent 5 only' : `Show all (${colJobs.length})`}
+                    </button>
+                  )}
                 </div>
               </div>
             );
